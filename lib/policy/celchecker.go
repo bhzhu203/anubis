@@ -75,6 +75,9 @@ func (cr *CELRequest) ResolveName(name string) (any, bool) {
 	case "userAgent":
 		return cr.UserAgent(), true
 	case "path":
+		if target := policyTargetURL(cr.Request); target != nil {
+			return pathForPolicy(target.Path), true
+		}
 		if cr.subRequestMode {
 			original := cr.Header.Get("X-Original-Uri")
 			if original == "" {

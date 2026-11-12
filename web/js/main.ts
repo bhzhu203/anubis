@@ -55,14 +55,70 @@ const loadTranslations = async (
   }
 };
 
+const normalizePath = (path: string): string => path.replace(/\/+$/, "");
+
+// resolveRedirectTarget follows nested challenge page redirects so stale or
+// hand-crafted challenge page URLs do not cause a redirect loop. Only
+// same-origin targets are followed.
+const resolveRedirectTarget = (
+  redir: string,
+  challengePath: string,
+): string | null => {
+  let target: URL;
+  try {
+    target = new URL(redir, window.location.origin);
+  } catch {
+    return null;
+  }
+
+  for (let i = 0; i < 4; i++) {
+    if (target.hostname !== window.location.hostname) {
+      return null;
+    }
+    if (normalizePath(target.pathname) !== normalizePath(challengePath)) {
+      // Keep the original form (which may be relative) when the target is
+      // not a nested challenge page.
+      return i === 0 ? redir : target.href;
+    }
+    const nested = target.searchParams.get("redir");
+    if (!nested) {
+      return null;
+    }
+    try {
+      target = new URL(nested, window.location.origin);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+};
+
 const getRedirectUrl = (): string | null => {
   const publicUrl = j("anubis_public_url");
   if (publicUrl === null) {
     return "/";
   }
+
+  const basePrefix = j("anubis_base_prefix") ?? "";
+  const challengePath = `${basePrefix}/.within.website/`;
+  const urlParams = new URLSearchParams(window.location.search);
+  const redir = urlParams.get("redir");
+
+  // In subrequest auth mode the challenge is served from
+  // /.within.website/?redir=<original URL>. Redirect back to that URL instead
+  // of the challenge page itself or the browser will loop forever.
+  if (
+    redir &&
+    normalizePath(window.location.pathname) === normalizePath(challengePath)
+  ) {
+    const target = resolveRedirectTarget(redir, challengePath);
+    if (target !== null) {
+      return target;
+    }
+  }
+
   if (publicUrl && window.location.href.startsWith(publicUrl)) {
-    const urlParams = new URLSearchParams(window.location.search);
-    return urlParams.get("redir");
+    return redir;
   }
   return window.location.href;
 };
