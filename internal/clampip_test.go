@@ -248,6 +248,44 @@ func TestClampIPSpecialCases(t *testing.T) {
 	}
 }
 
+func TestClampIPPrefix(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    netip.Addr
+		v4Bits   int
+		v6Bits   int
+		expected string
+		ok       bool
+	}{
+		{name: "IPv4 /0", input: netip.MustParseAddr("192.168.1.100"), v4Bits: 0, v6Bits: 48, expected: "0.0.0.0/0", ok: true},
+		{name: "IPv4 /16", input: netip.MustParseAddr("192.168.1.100"), v4Bits: 16, v6Bits: 48, expected: "192.168.0.0/16", ok: true},
+		{name: "IPv4 /32", input: netip.MustParseAddr("192.168.1.100"), v4Bits: 32, v6Bits: 48, expected: "192.168.1.100/32", ok: true},
+		{name: "IPv4 invalid bits", input: netip.MustParseAddr("192.168.1.100"), v4Bits: 33, v6Bits: 48, ok: false},
+		{name: "IPv4 negative bits", input: netip.MustParseAddr("192.168.1.100"), v4Bits: -1, v6Bits: 48, ok: false},
+		{name: "IPv6 /0", input: netip.MustParseAddr("2001:db8::1"), v4Bits: 24, v6Bits: 0, expected: "::/0", ok: true},
+		{name: "IPv6 /64", input: netip.MustParseAddr("2001:db8:abcd:ef01::1"), v4Bits: 24, v6Bits: 64, expected: "2001:db8:abcd:ef01::/64", ok: true},
+		{name: "IPv6 /128", input: netip.MustParseAddr("2001:db8::1"), v4Bits: 24, v6Bits: 128, expected: "2001:db8::1/128", ok: true},
+		{name: "IPv6 invalid bits", input: netip.MustParseAddr("2001:db8::1"), v4Bits: 24, v6Bits: 129, ok: false},
+		{name: "IPv4-mapped uses IPv4 bits", input: netip.MustParseAddr("::ffff:192.168.1.100"), v4Bits: 32, v6Bits: 48, expected: "192.168.1.100/32", ok: true},
+		{name: "zero address", input: netip.Addr{}, v4Bits: 24, v6Bits: 48, ok: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, ok := ClampIPPrefix(tt.input, tt.v4Bits, tt.v6Bits)
+			if ok != tt.ok {
+				t.Fatalf("ClampIPPrefix(%s, %d, %d) ok = %v, want %v", tt.input, tt.v4Bits, tt.v6Bits, ok, tt.ok)
+			}
+			if !tt.ok {
+				return
+			}
+			if result.String() != tt.expected {
+				t.Errorf("ClampIPPrefix(%s, %d, %d) = %s, want %s", tt.input, tt.v4Bits, tt.v6Bits, result, tt.expected)
+			}
+		})
+	}
+}
+
 // Benchmark to ensure the function is performant
 func BenchmarkClampIP(b *testing.B) {
 	ipv4 := netip.MustParseAddr("192.168.1.100")

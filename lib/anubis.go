@@ -220,10 +220,12 @@ func (s *Server) issueChallenge(ctx context.Context, r *http.Request, lg *slog.L
 
 	j := store.JSON[challenge.Challenge]{Underlying: s.store}
 	if err := j.Set(ctx, "challenge:"+idStr, chall, 30*time.Minute); err != nil {
+		s.opts.Telemetry.RecordStoreError(r, idStr)
 		return nil, err
 	}
 
 	lg.InfoContext(ctx, "new challenge issued", "challenge", idStr, "weight", cr.Weight)
+	s.opts.Telemetry.RecordIssued(r)
 
 	return &chall, err
 }
@@ -667,13 +669,21 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 
 	chall, err := s.getChallenge(r)
 	if err != nil {
+		s.opts.Telemetry.RecordChallengeLookup(r, r.FormValue("id"), err)
 		lg.ErrorContext(r.Context(), "getChallenge failed", "err", err)
+		if errors.Is(err, store.ErrNotFound) && s.respondChallengeUnavailable(w, r, lg, redir, redirURL, "not_found", "challenge_not_found") {
+			return
+		}
 		s.respondWithError(w, r, fmt.Sprintf("%s: %s", localizer.T("internal_server_error"), "getChallenge failed"), makeCode(err))
 		return
 	}
 
 	if chall.Spent {
+		s.opts.Telemetry.RecordDoubleSpend(r, chall.ID)
 		lg.ErrorContext(r.Context(), "double spend prevented", "reason", "double_spend")
+		if s.respondChallengeUnavailable(w, r, lg, redir, redirURL, "double_spend", "challenge_already_used") {
+			return
+		}
 		s.respondWithError(w, r, fmt.Sprintf("%s: %s", localizer.T("internal_server_error"), "double_spend"), "")
 		return
 	}
@@ -686,6 +696,43 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rule = s.hydrateChallengeRule(rule, chall, lg)
+
+	if binding := s.policy.PassChallenge.GetBinding(); binding != nil {
+		mode := binding.GetMode()
+		if mode == config.ChallengeBindingModeMonitor || mode == config.ChallengeBindingModeEnforce {
+			verdict := s.checkChallengeBinding(chall, r)
+			if verdict.UAMismatch || verdict.IPMismatch || verdict.MetadataMissing {
+				enforced := mode == config.ChallengeBindingModeEnforce && (verdict.UAMismatch || verdict.IPMismatch)
+				s.opts.Telemetry.RecordBinding(r, chall.ID, verdict.UAMismatch, verdict.IPMismatch, verdict.MetadataMissing, verdict.SkipReason, enforced)
+
+				if mode == config.ChallengeBindingModeMonitor {
+					lg.DebugContext(r.Context(), "challenge binding mismatch (monitor)", "ua_mismatch", verdict.UAMismatch, "ip_mismatch", verdict.IPMismatch, "skip_reason", verdict.SkipReason)
+				} else if enforced {
+					lg.InfoContext(r.Context(), "challenge binding mismatch (enforced)", "challenge", chall.ID, "ua_mismatch", verdict.UAMismatch, "ip_mismatch", verdict.IPMismatch, "action", binding.GetAction())
+
+					chall.Spent = true
+					j := store.JSON[challenge.Challenge]{Underlying: s.store}
+					if err := j.Set(r.Context(), "challenge:"+chall.ID, *chall, 30*time.Minute); err != nil {
+						s.opts.Telemetry.RecordStoreError(r, chall.ID)
+						lg.DebugContext(r.Context(), "can't update information about challenge", "err", err)
+						s.respondWithError(w, r, localizer.T("internal_server_error"), makeCode(err))
+						return
+					}
+
+					s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
+					s.ClearCookie(w, CookieOpts{Name: anubis.TestCookieName, Path: cookiePath, Host: r.Host})
+
+					if binding.GetAction() == config.ChallengeBindingActionDeny {
+						s.respondWithStatus(w, r, localizer.T("challenge_binding_failed"), makeCode(challenge.ErrFailed), http.StatusForbidden)
+						return
+					}
+
+					http.Redirect(w, r, redir, http.StatusFound)
+					return
+				}
+			}
+		}
+	}
 
 	impl, ok := challenge.Get(chall.Method)
 	if !ok {
@@ -705,6 +752,18 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 	if err := impl.Validate(r, lg, in); err != nil {
 		asn, asnDesc := asnFromContext(r.Context())
 		failedValidations.WithLabelValues(rule.Challenge.Algorithm, asn, asnDesc).Inc()
+
+		reason := "validation_error"
+		switch {
+		case errors.Is(err, challenge.ErrFailed):
+			reason = "invalid_proof"
+		case errors.Is(err, challenge.ErrInvalidFormat):
+			reason = "invalid_format"
+		case errors.Is(err, challenge.ErrMissingField):
+			reason = "missing_field"
+		}
+		s.opts.Telemetry.RecordFailed(r, rule.Challenge.Algorithm, reason)
+
 		var cerr *challenge.Error
 		s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
 		lg.DebugContext(r.Context(), "challenge validate call failed", "err", err)
@@ -730,6 +789,7 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 		if err := s.validateExtension(name, r, lg, in); err != nil {
 			asn, asnDesc := asnFromContext(r.Context())
 			failedValidations.WithLabelValues("extension/"+name, asn, asnDesc).Inc()
+			s.opts.Telemetry.RecordExtensionFailure(r, rule.Challenge.Algorithm, name)
 			s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
 			lg.ErrorContext(r.Context(), "challenge extension failed", "extension", name, "err", err)
 
@@ -746,6 +806,7 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 	chall.Spent = true
 	j := store.JSON[challenge.Challenge]{Underlying: s.store}
 	if err := j.Set(r.Context(), "challenge:"+chall.ID, *chall, 30*time.Minute); err != nil {
+		s.opts.Telemetry.RecordStoreError(r, chall.ID)
 		lg.DebugContext(r.Context(), "can't update information about challenge", "err", err)
 		s.respondWithError(w, r, localizer.T("internal_server_error"), makeCode(err))
 		return
@@ -801,8 +862,44 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 		asn, asnDesc := asnFromContext(r.Context())
 		challengesValidated.WithLabelValues(rule.Challenge.Algorithm, asn, asnDesc).Inc()
 	}
+	s.opts.Telemetry.RecordPassed(r, rule.Challenge.Algorithm, time.Since(chall.IssuedAt))
 	lg.DebugContext(r.Context(), "challenge passed, redirecting to app")
 	http.Redirect(w, r, s.withRefererAttributionQuery(redir, chall.Metadata["Referer"], r.Host), http.StatusFound)
+}
+
+// respondChallengeUnavailable handles a missing or already-spent challenge
+// according to passChallenge.invalidChallengeStatus. It returns false when the
+// caller should keep the upstream HTTP 500 response.
+func (s *Server) respondChallengeUnavailable(w http.ResponseWriter, r *http.Request, lg *slog.Logger, redir string, redirURL *url.URL, reason, messageKey string) bool {
+	status := s.policy.PassChallenge.GetInvalidChallengeStatus()
+	if status != http.StatusBadRequest && status != http.StatusFound {
+		return false
+	}
+
+	cookiePath := "/"
+	if anubis.BasePrefix != "" {
+		cookiePath = strings.TrimSuffix(anubis.BasePrefix, "/") + "/"
+	}
+	s.ClearCookie(w, CookieOpts{Name: anubis.TestCookieName, Path: cookiePath, Host: r.Host})
+
+	if status == http.StatusBadRequest || s.isChallengeEndpoint(redirURL) {
+		lg.InfoContext(r.Context(), "challenge unavailable", "reason", reason, "status", http.StatusBadRequest)
+		s.respondWithStatus(w, r, localization.GetLocalizer(r).T(messageKey), makeCode(errors.New(reason)), http.StatusBadRequest)
+		return true
+	}
+
+	lg.InfoContext(r.Context(), "challenge unavailable", "reason", reason, "status", http.StatusFound)
+	http.Redirect(w, r, redir, http.StatusFound)
+	return true
+}
+
+func (s *Server) isChallengeEndpoint(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+
+	base := strings.TrimSuffix(anubis.BasePrefix, "/")
+	return u.Path == base+anubis.APIPrefix+"pass-challenge" || u.Path == base+anubis.APIPrefix+"check"
 }
 
 // refererAttributionQueryParams lists query parameters that already carry

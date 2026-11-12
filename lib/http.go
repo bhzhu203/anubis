@@ -104,6 +104,7 @@ func (s *Server) rejectRedirect(w http.ResponseWriter, r *http.Request, err erro
 		message = "redirect_domain_not_allowed"
 	}
 	lg.DebugContext(r.Context(), "invalid redirect", "err", err)
+	s.opts.Telemetry.RecordRedirectReject(r, message)
 	s.respondWithStatus(w, r, localizer.T(message), "", http.StatusBadRequest)
 }
 

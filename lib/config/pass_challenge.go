@@ -1,0 +1,191 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+)
+
+var (
+	ErrInvalidPassChallengeConfig        = errors.New("config: invalid passChallenge configuration")
+	ErrInvalidChallengeStatus            = errors.New("config.PassChallenge: invalid invalidChallengeStatus")
+	ErrInvalidChallengeBindingMode       = errors.New("config.PassChallenge.Binding: invalid mode")
+	ErrInvalidChallengeBindingAction     = errors.New("config.PassChallenge.Binding: invalid action")
+	ErrInvalidChallengeBindingIPv4Prefix = errors.New("config.PassChallenge.Binding: ipv4Prefix must be between 0 and 32")
+	ErrInvalidChallengeBindingIPv6Prefix = errors.New("config.PassChallenge.Binding: ipv6Prefix must be between 0 and 128")
+	ErrInvalidChallengeBindingNoChecks   = errors.New("config.PassChallenge.Binding: at least one of checkUserAgent or checkIP must be enabled")
+	ErrInvalidChallengeBindingConfig     = errors.New("config.PassChallenge.Binding: invalid binding configuration")
+)
+
+type InvalidChallengeStatus int
+
+const (
+	InvalidChallengeStatusDefault           InvalidChallengeStatus = 0
+	InvalidChallengeStatusBadRequest        InvalidChallengeStatus = 400
+	InvalidChallengeStatusInternalServerErr InvalidChallengeStatus = 500
+	InvalidChallengeStatusRedirect          InvalidChallengeStatus = 302
+)
+
+func (s InvalidChallengeStatus) valid() bool {
+	switch s {
+	case InvalidChallengeStatusDefault,
+		InvalidChallengeStatusBadRequest,
+		InvalidChallengeStatusInternalServerErr,
+		InvalidChallengeStatusRedirect:
+		return true
+	default:
+		return false
+	}
+}
+
+type ChallengeBindingMode string
+
+const (
+	ChallengeBindingModeOff     ChallengeBindingMode = "off"
+	ChallengeBindingModeMonitor ChallengeBindingMode = "monitor"
+	ChallengeBindingModeEnforce ChallengeBindingMode = "enforce"
+)
+
+type ChallengeBindingAction string
+
+const (
+	ChallengeBindingActionRechallenge ChallengeBindingAction = "rechallenge"
+	ChallengeBindingActionDeny        ChallengeBindingAction = "deny"
+)
+
+type PassChallengeConfig struct {
+	InvalidChallengeStatus InvalidChallengeStatus  `json:"invalidChallengeStatus,omitempty" yaml:"invalidChallengeStatus,omitempty"`
+	Binding                *ChallengeBindingConfig `json:"binding,omitempty" yaml:"binding,omitempty"`
+}
+
+type ChallengeBindingConfig struct {
+	Mode           *ChallengeBindingMode   `json:"mode,omitempty" yaml:"mode,omitempty"`
+	Action         *ChallengeBindingAction `json:"action,omitempty" yaml:"action,omitempty"`
+	CheckUserAgent *bool                   `json:"checkUserAgent,omitempty" yaml:"checkUserAgent,omitempty"`
+	CheckIP        *bool                   `json:"checkIP,omitempty" yaml:"checkIP,omitempty"`
+	IPv4Prefix     *int                    `json:"ipv4Prefix,omitempty" yaml:"ipv4Prefix,omitempty"`
+	IPv6Prefix     *int                    `json:"ipv6Prefix,omitempty" yaml:"ipv6Prefix,omitempty"`
+}
+
+func (c *PassChallengeConfig) Valid() error {
+	if c == nil {
+		return nil
+	}
+
+	var errs []error
+
+	if !c.InvalidChallengeStatus.valid() {
+		errs = append(errs, fmt.Errorf("%w: %d", ErrInvalidChallengeStatus, c.InvalidChallengeStatus))
+	}
+
+	if c.Binding != nil {
+		if err := c.Binding.Valid(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	if len(errs) != 0 {
+		return errors.Join(ErrInvalidPassChallengeConfig, errors.Join(errs...))
+	}
+
+	return nil
+}
+
+func (c *ChallengeBindingConfig) Valid() error {
+	if c == nil {
+		return nil
+	}
+
+	var errs []error
+
+	if c.Mode != nil && *c.Mode != "" {
+		switch *c.Mode {
+		case ChallengeBindingModeOff, ChallengeBindingModeMonitor, ChallengeBindingModeEnforce:
+		default:
+			errs = append(errs, fmt.Errorf("%w: %q", ErrInvalidChallengeBindingMode, *c.Mode))
+		}
+	}
+
+	if c.Action != nil && *c.Action != "" {
+		switch *c.Action {
+		case ChallengeBindingActionRechallenge, ChallengeBindingActionDeny:
+		default:
+			errs = append(errs, fmt.Errorf("%w: %q", ErrInvalidChallengeBindingAction, *c.Action))
+		}
+	}
+
+	if c.IPv4Prefix != nil && (*c.IPv4Prefix < 0 || *c.IPv4Prefix > 32) {
+		errs = append(errs, fmt.Errorf("%w: %d", ErrInvalidChallengeBindingIPv4Prefix, *c.IPv4Prefix))
+	}
+
+	if c.IPv6Prefix != nil && (*c.IPv6Prefix < 0 || *c.IPv6Prefix > 128) {
+		errs = append(errs, fmt.Errorf("%w: %d", ErrInvalidChallengeBindingIPv6Prefix, *c.IPv6Prefix))
+	}
+
+	if c.GetMode() != ChallengeBindingModeOff && !c.GetCheckUserAgent() && !c.GetCheckIP() {
+		errs = append(errs, ErrInvalidChallengeBindingNoChecks)
+	}
+
+	if len(errs) != 0 {
+		return errors.Join(ErrInvalidChallengeBindingConfig, errors.Join(errs...))
+	}
+
+	return nil
+}
+
+// GetInvalidChallengeStatus returns the configured status for unavailable
+// challenges. The zero value preserves the upstream behavior (HTTP 500).
+func (c *PassChallengeConfig) GetInvalidChallengeStatus() int {
+	if c == nil || c.InvalidChallengeStatus == InvalidChallengeStatusDefault {
+		return int(InvalidChallengeStatusInternalServerErr)
+	}
+	return int(c.InvalidChallengeStatus)
+}
+
+func (c *PassChallengeConfig) GetBinding() *ChallengeBindingConfig {
+	if c == nil {
+		return nil
+	}
+	return c.Binding
+}
+
+func (b *ChallengeBindingConfig) GetMode() ChallengeBindingMode {
+	if b == nil || b.Mode == nil || *b.Mode == "" {
+		return ChallengeBindingModeOff
+	}
+	return *b.Mode
+}
+
+func (b *ChallengeBindingConfig) GetAction() ChallengeBindingAction {
+	if b == nil || b.Action == nil || *b.Action == "" {
+		return ChallengeBindingActionRechallenge
+	}
+	return *b.Action
+}
+
+func (b *ChallengeBindingConfig) GetCheckUserAgent() bool {
+	if b == nil || b.CheckUserAgent == nil {
+		return true
+	}
+	return *b.CheckUserAgent
+}
+
+func (b *ChallengeBindingConfig) GetCheckIP() bool {
+	if b == nil || b.CheckIP == nil {
+		return true
+	}
+	return *b.CheckIP
+}
+
+func (b *ChallengeBindingConfig) GetIPv4Prefix() int {
+	if b == nil || b.IPv4Prefix == nil {
+		return 24
+	}
+	return *b.IPv4Prefix
+}
+
+func (b *ChallengeBindingConfig) GetIPv6Prefix() int {
+	if b == nil || b.IPv6Prefix == nil {
+		return 48
+	}
+	return *b.IPv6Prefix
+}

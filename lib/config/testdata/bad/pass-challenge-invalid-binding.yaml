@@ -1,0 +1,10 @@
+bots:
+  - name: simple
+    action: CHALLENGE
+    user_agent_regex: Mozilla
+
+passChallenge:
+  binding:
+    mode: enforce
+    checkUserAgent: false
+    checkIP: false

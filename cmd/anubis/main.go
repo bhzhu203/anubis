@@ -33,6 +33,7 @@ import (
 	"github.com/TecharoHQ/anubis/lib/config"
 	"github.com/TecharoHQ/anubis/lib/metrics"
 	botPolicy "github.com/TecharoHQ/anubis/lib/policy"
+	"github.com/TecharoHQ/anubis/lib/telemetry"
 	"github.com/TecharoHQ/anubis/web"
 	"github.com/facebookgo/flagenv"
 	"github.com/google/uuid"
@@ -62,6 +63,7 @@ var (
 	ed25519PrivateKeyHexFile = flag.String("ed25519-private-key-hex-file", "", "file name containing value for ed25519-private-key-hex")
 	metricsBind              = flag.String("metrics-bind", ":9090", "network address to bind metrics to")
 	metricsBindNetwork       = flag.String("metrics-bind-network", "tcp", "network family for the metrics server to bind to")
+	metricsTelemetry         = flag.Bool("metrics-telemetry", false, "if true, expose bounded JSON telemetry at /telemetry on the metrics server")
 	socketMode               = flag.String("socket-mode", "0770", "socket mode (permissions) for unix domain sockets.")
 	robotsTxt                = flag.Bool("serve-robots-txt", false, "serve a robots.txt file that disallows all robots")
 	policyFname              = flag.String("policy-fname", "", "full path to anubis policy document (defaults to a sensible built-in policy)")
@@ -314,24 +316,57 @@ func run(ctx context.Context) {
 	lg.DebugContext(ctx, "swapped to new logger")
 	slog.SetDefault(lg)
 
+	var metricsCfg *config.Metrics
+	var tel *telemetry.Recorder
+
 	if *metricsBind != "" || policy.Metrics != nil {
-		wg.Add(1)
-
-		ms := &metrics.Server{
-			Config: policy.Metrics,
-			Log:    lg,
-		}
-
-		if policy.Metrics == nil {
+		metricsCfg = policy.Metrics
+		if metricsCfg == nil {
 			lg.DebugContext(ctx, "migrating flags to metrics config", "bind", *metricsBind, "network", *metricsBindNetwork, "socket-mode", *socketMode)
-			ms.Config = &config.Metrics{
+			metricsCfg = &config.Metrics{
 				Bind:       *metricsBind,
 				Network:    *metricsBindNetwork,
 				SocketMode: *socketMode,
 			}
 		}
 
+		if *metricsTelemetry && metricsCfg.Telemetry == nil {
+			metricsCfg.Telemetry = &config.Telemetry{Enabled: true}
+		}
+
+		if err := metricsCfg.Valid(); err != nil {
+			log.Fatalf("can't validate metrics config: %v", err)
+		}
+
+		if telemetryCfg := metricsCfg.GetTelemetry(); telemetryCfg != nil && telemetryCfg.Enabled {
+			var asnLookup telemetry.ASNLookup
+			if policy.GeoIP != nil && policy.GeoIP.HasASN() {
+				asnLookup = policy.GeoIP.LookupASN
+			}
+
+			tel = telemetry.New(telemetryCfg, asnLookup)
+			if metricsCfg.BasicAuth == nil && metricsCfg.TLS == nil {
+				lg.WarnContext(ctx, "metrics telemetry is enabled without basic auth or TLS; bind it to localhost or protect it with your reverse proxy", "bind", metricsCfg.Bind)
+			}
+		}
+
+		wg.Add(1)
+		ms := &metrics.Server{
+			Config:    metricsCfg,
+			Log:       lg,
+			Telemetry: tel,
+		}
+
 		go ms.Run(ctx, wg.Done)
+	} else if *metricsTelemetry {
+		lg.WarnContext(ctx, "metrics telemetry requested but the metrics server is disabled", "metrics-bind", *metricsBind)
+	}
+
+	if binding := policy.PassChallenge.GetBinding(); binding != nil {
+		mode := binding.GetMode()
+		if (mode == config.ChallengeBindingModeMonitor || mode == config.ChallengeBindingModeEnforce) && (tel == nil || !tel.Enabled()) {
+			lg.WarnContext(ctx, "passChallenge.binding is enabled but telemetry is disabled; enforcement still works but mismatch data will not appear in /telemetry")
+		}
 	}
 
 	// Warn if persistent storage is used without a configured signing key
@@ -463,6 +498,7 @@ func run(ctx context.Context) {
 		Logger:                    policy.Logger.With("subsystem", "anubis"),
 		DifficultyInJWT:           *difficultyInJWT,
 		PreserveRefererQueryParam: *preserveRefererQueryParam,
+		Telemetry:                 tel,
 	})
 	if err != nil {
 		log.Fatalf("can't construct libanubis.Server: %v", err)

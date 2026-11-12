@@ -63,6 +63,7 @@ type ParsedConfig struct {
 	Dns               *dns.Dns
 	Logger            *slog.Logger
 	Metrics           *config.Metrics
+	PassChallenge     *config.PassChallengeConfig
 	GeoIP             *geoip.DB
 	LogASN            bool
 	NeedJA4H          bool
@@ -70,10 +71,11 @@ type ParsedConfig struct {
 
 func newParsedConfig(orig *config.Config) *ParsedConfig {
 	return &ParsedConfig{
-		orig:        orig,
-		OpenGraph:   orig.OpenGraph,
-		StatusCodes: orig.StatusCodes,
-		Metrics:     orig.Metrics,
+		orig:          orig,
+		OpenGraph:     orig.OpenGraph,
+		StatusCodes:   orig.StatusCodes,
+		Metrics:       orig.Metrics,
+		PassChallenge: orig.PassChallenge,
 	}
 }
 

@@ -1,0 +1,25 @@
+bots:
+  - name: simple
+    action: CHALLENGE
+    user_agent_regex: Mozilla
+
+passChallenge:
+  invalidChallengeStatus: 302
+  binding:
+    mode: enforce
+    action: rechallenge
+    checkUserAgent: true
+    checkIP: true
+    ipv4Prefix: 24
+    ipv6Prefix: 48
+
+metrics:
+  bind: "127.0.0.1:9090"
+  network: tcp
+  telemetry:
+    enabled: true
+    maxNetworks: 1024
+    maxEvents: 100
+    maxUserAgents: 512
+    topN: 20
+    runtimeStats: true

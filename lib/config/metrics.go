@@ -34,6 +34,7 @@ type Metrics struct {
 	TLS        *MetricsTLS       `json:"tls" yaml:"tls"`
 	Debug      bool              `json:"debug" yaml:"debug"`
 	BasicAuth  *MetricsBasicAuth `json:"basicAuth" yaml:"basicAuth"`
+	Telemetry  *Telemetry        `json:"telemetry" yaml:"telemetry"`
 }
 
 func (m *Metrics) Valid() error {
@@ -73,11 +74,24 @@ func (m *Metrics) Valid() error {
 		}
 	}
 
+	if m.Telemetry != nil {
+		if err := m.Telemetry.Valid(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
 	if len(errs) != 0 {
 		return errors.Join(ErrInvalidMetricsConfig, errors.Join(errs...))
 	}
 
 	return nil
+}
+
+func (m *Metrics) GetTelemetry() *Telemetry {
+	if m == nil {
+		return nil
+	}
+	return m.Telemetry
 }
 
 type MetricsTLS struct {

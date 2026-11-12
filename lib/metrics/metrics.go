@@ -14,13 +14,15 @@ import (
 
 	"github.com/TecharoHQ/anubis/internal"
 	"github.com/TecharoHQ/anubis/lib/config"
+	"github.com/TecharoHQ/anubis/lib/telemetry"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
 )
 
 type Server struct {
-	Config *config.Metrics
-	Log    *slog.Logger
+	Config    *config.Metrics
+	Log       *slog.Logger
+	Telemetry *telemetry.Recorder
 }
 
 func (s *Server) Run(ctx context.Context, done func()) {
@@ -32,7 +34,7 @@ func (s *Server) Run(ctx context.Context, done func()) {
 	}
 }
 
-func (s *Server) run(ctx context.Context, lg *slog.Logger) error {
+func (s *Server) newMux() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	if s.Config.Debug {
@@ -62,6 +64,16 @@ func (s *Server) run(ctx context.Context, lg *slog.Logger) error {
 			return
 		}
 	})
+
+	if s.Telemetry != nil && s.Telemetry.Enabled() {
+		mux.Handle("GET /telemetry", s.Telemetry.Handler())
+	}
+
+	return mux
+}
+
+func (s *Server) run(ctx context.Context, lg *slog.Logger) error {
+	mux := s.newMux()
 
 	srv := internal.NewHTTPServer(mux)
 	srv.ReadTimeout = time.Minute

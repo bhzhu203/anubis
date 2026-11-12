@@ -1,0 +1,11 @@
+bots:
+  - name: simple
+    action: CHALLENGE
+    user_agent_regex: Mozilla
+
+metrics:
+  bind: "127.0.0.1:9090"
+  network: tcp
+  telemetry:
+    enabled: true
+    maxNetworks: 9000

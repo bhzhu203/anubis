@@ -306,18 +306,19 @@ func (sc StatusCodes) Valid() error {
 }
 
 type fileConfig struct {
-	OpenGraph   openGraphFileConfig `json:"openGraph"`
-	Impressum   *Impressum          `json:"impressum,omitempty"`
-	Store       *Store              `json:"store"`
-	Bots        []BotOrImport       `json:"bots"`
-	Thresholds  []Threshold         `json:"thresholds"`
-	StatusCodes StatusCodes         `json:"status_codes"`
-	DNSBL       bool                `json:"dnsbl"`
-	DNSTTL      DnsTTL              `json:"dns_ttl"`
-	Logging     *Logging            `json:"logging"`
-	Metrics     *Metrics            `json:"metrics,omitempty"`
-	Honeypot    *Honeypot           `json:"honeypot"`
-	GeoIP       *GeoIPDatabases     `json:"geoip,omitempty"`
+	OpenGraph     openGraphFileConfig  `json:"openGraph"`
+	Impressum     *Impressum           `json:"impressum,omitempty"`
+	Store         *Store               `json:"store"`
+	Bots          []BotOrImport        `json:"bots"`
+	Thresholds    []Threshold          `json:"thresholds"`
+	StatusCodes   StatusCodes          `json:"status_codes"`
+	DNSBL         bool                 `json:"dnsbl"`
+	DNSTTL        DnsTTL               `json:"dns_ttl"`
+	Logging       *Logging             `json:"logging"`
+	Metrics       *Metrics             `json:"metrics,omitempty"`
+	Honeypot      *Honeypot            `json:"honeypot"`
+	GeoIP         *GeoIPDatabases      `json:"geoip,omitempty"`
+	PassChallenge *PassChallengeConfig `json:"passChallenge,omitempty"`
 }
 
 func (c *fileConfig) Valid() error {
@@ -377,6 +378,12 @@ func (c *fileConfig) Valid() error {
 		}
 	}
 
+	if c.PassChallenge != nil {
+		if err := c.PassChallenge.Valid(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
 	if len(errs) != 0 {
 		return fmt.Errorf("config is not valid:\n%w", errors.Join(errs...))
 	}
@@ -417,12 +424,13 @@ func Load(fin io.Reader, fname string) (*Config, error) {
 			ConsiderHost: c.OpenGraph.ConsiderHost,
 			Override:     c.OpenGraph.Override,
 		},
-		StatusCodes: c.StatusCodes,
-		Store:       c.Store,
-		Logging:     c.Logging,
-		Metrics:     c.Metrics,
-		Honeypot:    c.Honeypot,
-		GeoIP:       c.GeoIP,
+		StatusCodes:   c.StatusCodes,
+		Store:         c.Store,
+		Logging:       c.Logging,
+		Metrics:       c.Metrics,
+		Honeypot:      c.Honeypot,
+		GeoIP:         c.GeoIP,
+		PassChallenge: c.PassChallenge,
 	}
 
 	if c.OpenGraph.TimeToLive != "" {
@@ -505,18 +513,19 @@ func (sc DnsTTL) Valid() error {
 }
 
 type Config struct {
-	Impressum   *Impressum
-	Store       *Store
-	OpenGraph   OpenGraph
-	Bots        []BotConfig
-	Thresholds  []Threshold
-	StatusCodes StatusCodes
-	Logging     *Logging
-	DNSBL       bool
-	DNSTTL      DnsTTL
-	Metrics     *Metrics
-	Honeypot    *Honeypot
-	GeoIP       *GeoIPDatabases
+	Impressum     *Impressum
+	Store         *Store
+	OpenGraph     OpenGraph
+	Bots          []BotConfig
+	Thresholds    []Threshold
+	StatusCodes   StatusCodes
+	Logging       *Logging
+	DNSBL         bool
+	DNSTTL        DnsTTL
+	Metrics       *Metrics
+	Honeypot      *Honeypot
+	GeoIP         *GeoIPDatabases
+	PassChallenge *PassChallengeConfig
 }
 
 func (c Config) Valid() error {
@@ -528,6 +537,12 @@ func (c Config) Valid() error {
 
 	for _, b := range c.Bots {
 		if err := b.Valid(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	if c.PassChallenge != nil {
+		if err := c.PassChallenge.Valid(); err != nil {
 			errs = append(errs, err)
 		}
 	}
