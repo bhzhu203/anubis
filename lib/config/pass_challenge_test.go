@@ -100,10 +100,21 @@ func TestPassChallengeConfigDefaults(t *testing.T) {
 	if got := cfg.GetBinding(); got != nil {
 		t.Fatalf("nil binding: wanted nil, got %#v", got)
 	}
+	if cfg.GetRuleScopedCookies() {
+		t.Fatal("nil config: rule scoped cookies should default to false")
+	}
 
 	cfg = &PassChallengeConfig{InvalidChallengeStatus: 302}
 	if got := cfg.GetInvalidChallengeStatus(); got != 302 {
 		t.Fatalf("wanted 302, got %d", got)
+	}
+	if cfg.GetRuleScopedCookies() {
+		t.Fatal("unset ruleScopedCookies should default to false")
+	}
+
+	cfg = &PassChallengeConfig{RuleScopedCookies: ptr(true)}
+	if !cfg.GetRuleScopedCookies() {
+		t.Fatal("wanted rule scoped cookies enabled")
 	}
 
 	var binding *ChallengeBindingConfig

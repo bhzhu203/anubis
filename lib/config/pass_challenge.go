@@ -55,6 +55,7 @@ const (
 type PassChallengeConfig struct {
 	InvalidChallengeStatus InvalidChallengeStatus  `json:"invalidChallengeStatus,omitempty" yaml:"invalidChallengeStatus,omitempty"`
 	Binding                *ChallengeBindingConfig `json:"binding,omitempty" yaml:"binding,omitempty"`
+	RuleScopedCookies      *bool                   `json:"ruleScopedCookies,omitempty" yaml:"ruleScopedCookies,omitempty"`
 }
 
 type ChallengeBindingConfig struct {
@@ -146,6 +147,15 @@ func (c *PassChallengeConfig) GetBinding() *ChallengeBindingConfig {
 		return nil
 	}
 	return c.Binding
+}
+
+// GetRuleScopedCookies reports whether auth cookies are scoped per policy
+// rule. The default (false) keeps the upstream single auth cookie.
+func (c *PassChallengeConfig) GetRuleScopedCookies() bool {
+	if c == nil || c.RuleScopedCookies == nil {
+		return false
+	}
+	return *c.RuleScopedCookies
 }
 
 func (b *ChallengeBindingConfig) GetMode() ChallengeBindingMode {

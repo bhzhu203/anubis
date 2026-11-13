@@ -5,6 +5,7 @@ bots:
 
 passChallenge:
   invalidChallengeStatus: 302
+  ruleScopedCookies: true
   binding:
     mode: enforce
     action: rechallenge

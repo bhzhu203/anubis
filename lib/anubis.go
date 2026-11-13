@@ -360,7 +360,7 @@ func (s *Server) maybeReverseProxy(w http.ResponseWriter, r *http.Request, httpS
 		return
 	}
 
-	ckie, err := s.getCookie(r, anubis.CookieName)
+	ckie, err := s.getAuthCookie(r, rule)
 	if err != nil {
 		// Don't clear the cookie, there is none to clear. This response can land
 		// after a concurrent pass-challenge issued a valid one and would delete
@@ -372,14 +372,14 @@ func (s *Server) maybeReverseProxy(w http.ResponseWriter, r *http.Request, httpS
 
 	if err := ckie.Valid(); err != nil {
 		lg.DebugContext(r.Context(), "cookie is invalid", "err", err)
-		s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
+		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
 		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
 		return
 	}
 
 	if time.Now().After(ckie.Expires) && !ckie.Expires.IsZero() {
 		lg.DebugContext(r.Context(), "cookie expired", "path", r.URL.Path)
-		s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
+		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
 		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
 		return
 	}
@@ -388,7 +388,7 @@ func (s *Server) maybeReverseProxy(w http.ResponseWriter, r *http.Request, httpS
 
 	if err != nil || !token.Valid {
 		lg.DebugContext(r.Context(), "invalid token", "path", r.URL.Path, "err", err)
-		s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
+		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
 		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
 		return
 	}
@@ -396,7 +396,7 @@ func (s *Server) maybeReverseProxy(w http.ResponseWriter, r *http.Request, httpS
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok {
 		lg.DebugContext(r.Context(), "invalid token claims type", "path", r.URL.Path)
-		s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
+		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
 		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
 		return
 	}
@@ -404,21 +404,21 @@ func (s *Server) maybeReverseProxy(w http.ResponseWriter, r *http.Request, httpS
 	policyRule, ok := claims["policyRule"].(string)
 	if !ok {
 		lg.DebugContext(r.Context(), "policyRule claim is not a string")
-		s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
+		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
 		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
 		return
 	}
 
 	if policyRule != rule.Hash() {
 		lg.DebugContext(r.Context(), "user originally passed with a different rule, issuing new challenge", "old", policyRule, "new", rule.Name)
-		s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
+		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
 		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
 		return
 	}
 
 	if s.opts.JWTRestrictionHeader != "" && claims["restriction"] != internal.SHA256sum(r.Header.Get(s.opts.JWTRestrictionHeader)) {
 		lg.DebugContext(r.Context(), "JWT restriction header is invalid")
-		s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
+		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
 		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
 		return
 	}
@@ -719,7 +719,7 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 
-					s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
+					s.clearAuthCookies(w, rule, CookieOpts{Path: cookiePath, Host: r.Host})
 					s.ClearCookie(w, CookieOpts{Name: anubis.TestCookieName, Path: cookiePath, Host: r.Host})
 
 					if binding.GetAction() == config.ChallengeBindingActionDeny {
@@ -765,7 +765,7 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 		s.opts.Telemetry.RecordFailed(r, rule.Challenge.Algorithm, reason)
 
 		var cerr *challenge.Error
-		s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
+		s.clearAuthCookies(w, rule, CookieOpts{Path: cookiePath, Host: r.Host})
 		lg.DebugContext(r.Context(), "challenge validate call failed", "err", err)
 
 		switch {
@@ -790,7 +790,7 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 			asn, asnDesc := asnFromContext(r.Context())
 			failedValidations.WithLabelValues("extension/"+name, asn, asnDesc).Inc()
 			s.opts.Telemetry.RecordExtensionFailure(r, rule.Challenge.Algorithm, name)
-			s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
+			s.clearAuthCookies(w, rule, CookieOpts{Path: cookiePath, Host: r.Host})
 			lg.ErrorContext(r.Context(), "challenge extension failed", "extension", name, "err", err)
 
 			var cerr *challenge.Error
@@ -827,7 +827,7 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 	if s.opts.JWTRestrictionHeader != "" {
 		if r.Header.Get(s.opts.JWTRestrictionHeader) == "" {
 			lg.ErrorContext(r.Context(), "JWTRestrictionHeader is set in config but not found in request, please check your reverse proxy config.")
-			s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
+			s.clearAuthCookies(w, rule, CookieOpts{Path: cookiePath, Host: r.Host})
 			s.respondWithError(w, r, "failed to sign JWT", makeCode(err))
 			return
 		} else {
@@ -841,12 +841,12 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		lg.ErrorContext(r.Context(), "failed to sign JWT", "err", err)
-		s.ClearCookie(w, CookieOpts{Path: cookiePath, Host: r.Host})
+		s.clearAuthCookies(w, rule, CookieOpts{Path: cookiePath, Host: r.Host})
 		s.respondWithError(w, r, localizer.T("failed_to_sign_jwt"), makeCode(err))
 		return
 	}
 
-	s.SetCookie(w, CookieOpts{Path: cookiePath, Host: r.Host, Value: tokenString})
+	s.setAuthCookie(w, rule, CookieOpts{Path: cookiePath, Host: r.Host, Value: tokenString})
 
 	if origReferer := chall.Metadata["Referer"]; origReferer != "" {
 		s.SetCookie(w, CookieOpts{

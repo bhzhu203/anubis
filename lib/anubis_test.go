@@ -370,18 +370,13 @@ func TestCookieSettings(t *testing.T) {
 				t.Errorf("wanted %d, got: %d", http.StatusFound, resp.StatusCode)
 			}
 
-			wantCookieName := srv.cookieName(anubis.CookieName)
-
-			var ckie *http.Cookie
 			for _, cookie := range resp.Cookies() {
 				t.Logf("%#v", cookie)
-				if cookie.Name == wantCookieName {
-					ckie = cookie
-					break
-				}
 			}
+
+			ckie := authCookie(srv, resp)
 			if ckie == nil {
-				t.Errorf("Cookie %q not found", wantCookieName)
+				t.Errorf("auth cookie not found (legacy name %q)", srv.cookieName(anubis.CookieName))
 				return
 			}
 
@@ -662,17 +657,9 @@ func TestBasePrefix(t *testing.T) {
 			}
 
 			// Check cookie path
-			wantCookieName := srv.cookieName(anubis.CookieName)
-
-			var ckie *http.Cookie
-			for _, cookie := range resp.Cookies() {
-				if cookie.Name == wantCookieName {
-					ckie = cookie
-					break
-				}
-			}
+			ckie := authCookie(srv, resp)
 			if ckie == nil {
-				t.Errorf("Cookie %q not found", wantCookieName)
+				t.Errorf("auth cookie not found (legacy name %q)", srv.cookieName(anubis.CookieName))
 				return
 			}
 
@@ -1362,16 +1349,14 @@ func TestPassChallengeRestoresOriginalReferer(t *testing.T) {
 		t.Fatalf("wanted %d from pass-challenge, got %d: %s", http.StatusFound, passResp.StatusCode, body)
 	}
 
-	var authCookie, relayCookie *http.Cookie
+	gotAuth := authCookie(srv, passResp)
+	var relayCookie *http.Cookie
 	for _, c := range passResp.Cookies() {
-		switch c.Name {
-		case srv.cookieName(anubis.CookieName):
-			authCookie = c
-		case srv.cookieName(anubis.OriginalRefererCookieName):
+		if c.Name == srv.cookieName(anubis.OriginalRefererCookieName) {
 			relayCookie = c
 		}
 	}
-	if authCookie == nil {
+	if gotAuth == nil {
 		t.Fatal("pass-challenge did not set the auth cookie")
 	}
 	if relayCookie == nil {
@@ -1396,7 +1381,7 @@ func TestPassChallengeRestoresOriginalReferer(t *testing.T) {
 	}
 	followReq.Header.Set("User-Agent", "Mozilla/5.0")
 	followReq.Header.Set("Referer", ts.URL+"/.within.website/x/cmd/anubis/api/pass-challenge")
-	followReq.AddCookie(authCookie)
+	followReq.AddCookie(gotAuth)
 	followReq.AddCookie(relayCookie)
 
 	followResp, err := cli.Do(followReq)
@@ -1431,7 +1416,7 @@ func TestPassChallengeRestoresOriginalReferer(t *testing.T) {
 	}
 	nextReq.Header.Set("User-Agent", "Mozilla/5.0")
 	nextReq.Header.Set("Referer", nextReferer)
-	nextReq.AddCookie(authCookie)
+	nextReq.AddCookie(gotAuth)
 
 	nextResp, err := cli.Do(nextReq)
 	if err != nil {

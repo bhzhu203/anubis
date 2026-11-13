@@ -134,15 +134,60 @@ func (s *Server) getCookie(r *http.Request, base string) (*http.Cookie, error) {
 	return r.Cookie(s.cookieName(base))
 }
 
-func (s *Server) SetCookie(w http.ResponseWriter, cookieOpts CookieOpts) {
-	var domain = s.opts.CookieDomain
-	var name = anubis.CookieName
-	var path = "/"
-	var sameSite = s.opts.CookieSameSite
+// authCookieName returns the auth cookie name scoped to rule. Scoping auth
+// cookies per rule lets a client keep the pass for every challenge rule it has
+// solved instead of each new rule overwriting the previous pass. Scoping is
+// opt-in because integrations that read the auth cookie by its exact name
+// expect the upstream cookie name.
+func (s *Server) authCookieName(rule *policy.Bot) string {
+	legacy := s.cookieName(anubis.CookieName)
+	if rule == nil || !s.policy.PassChallenge.GetRuleScopedCookies() {
+		return legacy
+	}
+	return legacy + "-" + rule.Hash()
+}
 
+// getAuthCookie returns the auth cookie for rule, falling back to the legacy
+// unscoped cookie so passes issued before per-rule scoping keep working until
+// they expire.
+func (s *Server) getAuthCookie(r *http.Request, rule *policy.Bot) (*http.Cookie, error) {
+	name := s.authCookieName(rule)
+	ckie, err := r.Cookie(name)
+	if err == nil || !errors.Is(err, http.ErrNoCookie) {
+		return ckie, err
+	}
+	if legacy := s.cookieName(anubis.CookieName); legacy != name {
+		return r.Cookie(legacy)
+	}
+	return ckie, err
+}
+
+func (s *Server) setAuthCookie(w http.ResponseWriter, rule *policy.Bot, cookieOpts CookieOpts) {
+	s.setCookieWithName(w, s.authCookieName(rule), cookieOpts)
+}
+
+// clearAuthCookies clears the pass for rule and the legacy unscoped cookie.
+func (s *Server) clearAuthCookies(w http.ResponseWriter, rule *policy.Bot, cookieOpts CookieOpts) {
+	name := s.authCookieName(rule)
+	s.clearCookieWithName(w, name, cookieOpts)
+	if legacy := s.cookieName(anubis.CookieName); legacy != name {
+		s.clearCookieWithName(w, legacy, cookieOpts)
+	}
+}
+
+func (s *Server) SetCookie(w http.ResponseWriter, cookieOpts CookieOpts) {
+	name := anubis.CookieName
 	if cookieOpts.Name != "" {
 		name = cookieOpts.Name
 	}
+	s.setCookieWithName(w, s.cookieName(name), cookieOpts)
+}
+
+func (s *Server) setCookieWithName(w http.ResponseWriter, name string, cookieOpts CookieOpts) {
+	var domain = s.opts.CookieDomain
+	var path = "/"
+	var sameSite = s.opts.CookieSameSite
+
 	if cookieOpts.Path != "" {
 		path = cookieOpts.Path
 	}
@@ -161,7 +206,7 @@ func (s *Server) SetCookie(w http.ResponseWriter, cookieOpts CookieOpts) {
 	}
 
 	http.SetCookie(w, &http.Cookie{
-		Name:        s.cookieName(name),
+		Name:        name,
 		Value:       cookieOpts.Value,
 		Expires:     time.Now().Add(cookieOpts.Expiry),
 		SameSite:    sameSite,
@@ -174,14 +219,18 @@ func (s *Server) SetCookie(w http.ResponseWriter, cookieOpts CookieOpts) {
 }
 
 func (s *Server) ClearCookie(w http.ResponseWriter, cookieOpts CookieOpts) {
-	var domain = s.opts.CookieDomain
-	var name = anubis.CookieName
-	var path = "/"
-	var sameSite = s.opts.CookieSameSite
-
+	name := anubis.CookieName
 	if cookieOpts.Name != "" {
 		name = cookieOpts.Name
 	}
+	s.clearCookieWithName(w, s.cookieName(name), cookieOpts)
+}
+
+func (s *Server) clearCookieWithName(w http.ResponseWriter, name string, cookieOpts CookieOpts) {
+	var domain = s.opts.CookieDomain
+	var path = "/"
+	var sameSite = s.opts.CookieSameSite
+
 	if cookieOpts.Path != "" {
 		path = cookieOpts.Path
 	}
@@ -195,7 +244,7 @@ func (s *Server) ClearCookie(w http.ResponseWriter, cookieOpts CookieOpts) {
 	}
 
 	http.SetCookie(w, &http.Cookie{
-		Name:        s.cookieName(name),
+		Name:        name,
 		Value:       "",
 		MaxAge:      -1,
 		Expires:     time.Now().Add(-1 * time.Minute),
