@@ -64,6 +64,8 @@ type ParsedConfig struct {
 	Logger            *slog.Logger
 	Metrics           *config.Metrics
 	PassChallenge     *config.PassChallengeConfig
+	ErrorLog          *slog.Logger
+	ErrorLogConfig    *config.ErrorLog
 	GeoIP             *geoip.DB
 	LogASN            bool
 	NeedJA4H          bool
@@ -111,6 +113,27 @@ func ParseConfig(ctx context.Context, fin io.Reader, fname string, defaultDiffic
 		}
 
 		result.Logger = internal.InitSlog(logLevel, out)
+	}
+
+	if c.ErrorLog.GetEnabled() {
+		if f, err := os.OpenFile(c.ErrorLog.GetFile(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640); err != nil {
+			validationErrs = append(validationErrs, fmt.Errorf("can't open error log file %s: %w", c.ErrorLog.GetFile(), err))
+		} else if err := f.Close(); err != nil {
+			validationErrs = append(validationErrs, fmt.Errorf("can't close error log file %s: %w", c.ErrorLog.GetFile(), err))
+		} else {
+			out := &logrotate.Logger{
+				Filename:           c.ErrorLog.GetFile(),
+				FilenameTimeFormat: LogRotateTimeFormat,
+				MaxBytes:           c.ErrorLog.GetMaxBytes(),
+				MaxAge:             c.ErrorLog.GetMaxAge(),
+				MaxBackups:         c.ErrorLog.GetMaxBackups(),
+				LocalTime:          c.ErrorLog.GetUseLocalTime(),
+				Compress:           c.ErrorLog.GetCompress(),
+			}
+
+			result.ErrorLog = internal.InitSlog("DEBUG", out)
+			result.ErrorLogConfig = c.ErrorLog
+		}
 	}
 
 	lg := result.Logger.With("at", "config-validate")

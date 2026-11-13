@@ -319,6 +319,7 @@ type fileConfig struct {
 	Honeypot      *Honeypot            `json:"honeypot"`
 	GeoIP         *GeoIPDatabases      `json:"geoip,omitempty"`
 	PassChallenge *PassChallengeConfig `json:"passChallenge,omitempty"`
+	ErrorLog      *ErrorLog            `json:"errorLog,omitempty" yaml:"errorLog,omitempty"`
 }
 
 func (c *fileConfig) Valid() error {
@@ -384,6 +385,10 @@ func (c *fileConfig) Valid() error {
 		}
 	}
 
+	if err := c.ErrorLog.Valid(); err != nil {
+		errs = append(errs, err)
+	}
+
 	if len(errs) != 0 {
 		return fmt.Errorf("config is not valid:\n%w", errors.Join(errs...))
 	}
@@ -431,6 +436,7 @@ func Load(fin io.Reader, fname string) (*Config, error) {
 		Honeypot:      c.Honeypot,
 		GeoIP:         c.GeoIP,
 		PassChallenge: c.PassChallenge,
+		ErrorLog:      c.ErrorLog,
 	}
 
 	if c.OpenGraph.TimeToLive != "" {
@@ -526,6 +532,7 @@ type Config struct {
 	Honeypot      *Honeypot
 	GeoIP         *GeoIPDatabases
 	PassChallenge *PassChallengeConfig
+	ErrorLog      *ErrorLog
 }
 
 func (c Config) Valid() error {
@@ -545,6 +552,10 @@ func (c Config) Valid() error {
 		if err := c.PassChallenge.Valid(); err != nil {
 			errs = append(errs, err)
 		}
+	}
+
+	if err := c.ErrorLog.Valid(); err != nil {
+		errs = append(errs, err)
 	}
 
 	if len(errs) != 0 {

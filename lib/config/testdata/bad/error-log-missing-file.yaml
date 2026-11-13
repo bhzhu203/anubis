@@ -1,0 +1,7 @@
+errorLog:
+  enabled: true
+
+bots:
+  - name: everyone
+    user_agent_regex: .
+    action: ALLOW

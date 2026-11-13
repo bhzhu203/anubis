@@ -553,6 +553,7 @@ func (s *Server) MakeChallenge(w http.ResponseWriter, r *http.Request) {
 	cr, rule, err := s.check(r, lg)
 	if err != nil {
 		lg.ErrorContext(r.Context(), "check failed", "err", err)
+		s.logServerError(r, http.StatusInternalServerError, fmt.Sprintf("%s \"makeChallenge\"", localizer.T("internal_server_error")), "", err)
 		w.WriteHeader(http.StatusInternalServerError)
 		err := encoder.Encode(struct {
 			Error string `json:"error"`
@@ -570,6 +571,7 @@ func (s *Server) MakeChallenge(w http.ResponseWriter, r *http.Request) {
 	chall, err := s.issueChallenge(r.Context(), r, lg, cr, rule)
 	if err != nil {
 		lg.ErrorContext(r.Context(), "failed to fetch or issue challenge", "err", err)
+		s.logServerError(r, http.StatusInternalServerError, fmt.Sprintf("%s \"makeChallenge\"", localizer.T("internal_server_error")), "", err)
 		w.WriteHeader(http.StatusInternalServerError)
 		err := encoder.Encode(struct {
 			Error string `json:"error"`
@@ -596,6 +598,7 @@ func (s *Server) MakeChallenge(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		lg.ErrorContext(r.Context(), "failed to encode challenge", "err", err)
+		s.logServerError(r, http.StatusInternalServerError, fmt.Sprintf("%s \"makeChallenge\"", localizer.T("internal_server_error")), "", err)
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}

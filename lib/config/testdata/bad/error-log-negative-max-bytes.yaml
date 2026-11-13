@@ -1,0 +1,9 @@
+errorLog:
+  enabled: true
+  file: "errors.log"
+  maxBytes: -1
+
+bots:
+  - name: everyone
+    user_agent_regex: .
+    action: ALLOW

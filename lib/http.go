@@ -508,6 +508,10 @@ func (s *Server) errorRetryTarget(r *http.Request) string {
 func (s *Server) respondWithStatus(w http.ResponseWriter, r *http.Request, msg, code string, status int) {
 	localizer := localization.GetLocalizer(r)
 
+	if status >= http.StatusInternalServerError {
+		s.logServerError(r, status, msg, code, nil)
+	}
+
 	component := web.Base(
 		localizer.T("oh_noes"),
 		web.ErrorPage(msg, s.opts.WebmasterEmail, code, s.errorRetryTarget(r), localizer),
@@ -520,6 +524,17 @@ func (s *Server) respondWithStatus(w http.ResponseWriter, r *http.Request, msg, 
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	defer func() {
+		if v := recover(); v != nil {
+			// ErrAbortHandler is a control-flow signal (for example from
+			// httputil.ReverseProxy), not a crash worth recording.
+			if v != http.ErrAbortHandler {
+				s.logPanic(r, v)
+			}
+			panic(v)
+		}
+	}()
+
 	if strings.HasPrefix(r.URL.Path, anubis.BasePrefix+anubis.StaticPath) {
 		s.mux.ServeHTTP(w, r)
 		return
