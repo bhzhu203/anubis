@@ -490,12 +490,27 @@ func (s *Server) respondWithError(w http.ResponseWriter, r *http.Request, messag
 	s.respondWithStatus(w, r, message, code, http.StatusInternalServerError)
 }
 
+// errorRetryTarget returns the validated redir target of the request so that
+// "try again" returns to the page the user originally asked for instead of
+// replaying a one-shot request such as pass-challenge. It falls back to the
+// current URL when redir is missing or not safe to link to.
+func (s *Server) errorRetryTarget(r *http.Request) string {
+	redir := r.FormValue("redir")
+	if redir == "" {
+		return ""
+	}
+	if _, err := s.validateRedirect(redir); err != nil {
+		return ""
+	}
+	return redir
+}
+
 func (s *Server) respondWithStatus(w http.ResponseWriter, r *http.Request, msg, code string, status int) {
 	localizer := localization.GetLocalizer(r)
 
 	component := web.Base(
 		localizer.T("oh_noes"),
-		web.ErrorPage(msg, s.opts.WebmasterEmail, code, localizer),
+		web.ErrorPage(msg, s.opts.WebmasterEmail, code, s.errorRetryTarget(r), localizer),
 		s.policy.Impressum,
 		s.policy.Honeypot,
 		localizer,

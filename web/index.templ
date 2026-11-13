@@ -57,6 +57,51 @@ templ base(title string, body templ.Component, impressum *config.Impressum, hone
             width: 0;
             transition: width 0.25s ease-in;
         }
+
+        .actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            justify-content: center;
+            margin: 1.5rem 0 0.75rem;
+        }
+
+        .action-button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 8.5rem;
+            padding: 0.65rem 1.4rem;
+            border: 2px solid var(--link-foreground, #b16286);
+            border-radius: 999px;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            font-weight: 600;
+            line-height: 1.2;
+            text-decoration: none;
+            cursor: pointer;
+            transition: background-color 120ms ease-in, box-shadow 120ms ease-in;
+        }
+
+        .action-button:hover,
+        .action-button:focus-visible {
+            background: var(--link-background, #282828);
+            box-shadow: 0 0 0 3px var(--link-foreground, #b16286);
+            outline: none;
+        }
+
+        .action-button.primary {
+            background: var(--link-foreground, #b16286);
+            color: #fff;
+        }
+
+        .action-button.primary:hover,
+        .action-button.primary:focus-visible {
+            background: var(--link-foreground, #b16286);
+            filter: brightness(1.1);
+            box-shadow: 0 0 0 3px var(--link-foreground, #b16286);
+        }
     	</style>
 			@templ.JSONScript("anubis_version", anubis.Version)
 			@templ.JSONScript("anubis_challenge", challenge)
@@ -92,22 +137,28 @@ templ base(title string, body templ.Component, impressum *config.Impressum, hone
 	</html>
 }
 
-templ errorPage(message, mail, code string, localizer *localization.SimpleLocalizer) {
+templ errorPage(message, mail, code, retry string, localizer *localization.SimpleLocalizer) {
 	<div class="centered-div">
 		<img id="image" alt="Sad Anubis" style="width:100%;max-width:256px;" src={ anubis.BasePrefix + "/.within.website/x/cmd/anubis/static/img/reject.webp?cacheBuster=" + anubis.Version }/>
 		<p>{ message }.</p>
 		if code != "" {
 			<code><pre>{ code }</pre></code>
 		}
+		<div class="actions">
+			if retry != "" {
+				<a class="action-button primary" href={ retry }>{ localizer.T("try_again") }</a>
+			} else {
+				<a class="action-button primary" href="">{ localizer.T("try_again") }</a>
+			}
+			<a class="action-button" href={ anubis.BasePrefix + "/" }>{ localizer.T("go_home") }</a>
+		</div>
 		if mail != "" {
 			<p>
-				<a href="/">{ localizer.T("go_home") }</a> { localizer.T("contact_webmaster") }
+				{ localizer.T("contact_webmaster") }
 				<a href={ "mailto:" + templ.SafeURL(mail) }>
 					{ mail }
 				</a>
 			</p>
-		} else {
-			<p><a href="/">{ localizer.T("go_home") }</a></p>
 		}
 	</div>
 }

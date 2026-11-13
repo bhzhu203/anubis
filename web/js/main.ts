@@ -183,11 +183,39 @@ interface OhNoesParams {
     });
   }
 
+  const showActions = () => {
+    if (document.getElementById("anubis-actions")) {
+      return;
+    }
+
+    const actions = document.createElement("div");
+    actions.id = "anubis-actions";
+    actions.className = "actions";
+
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "action-button primary";
+    retry.textContent = t("try_again");
+    retry.addEventListener("click", () => {
+      // Retry the original target instead of the one-shot challenge URL.
+      window.location.replace(getRedirectUrl() ?? window.location.href);
+    });
+
+    const home = document.createElement("a");
+    home.className = "action-button";
+    home.href = `${basePrefix ?? ""}/`;
+    home.textContent = t("go_home");
+
+    actions.append(retry, home);
+    status.insertAdjacentElement("afterend", actions);
+  };
+
   const ohNoes = ({ titleMsg, statusMsg, imageSrc }: OhNoesParams) => {
     title.innerHTML = titleMsg;
     status.innerHTML = statusMsg;
     image.src = imageSrc;
     progress.style.display = "none";
+    showActions();
   };
 
   status.innerHTML = t("calculating");
