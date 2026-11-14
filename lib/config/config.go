@@ -210,10 +210,11 @@ func validateRemoteAddressesURL(raw string) error {
 }
 
 type ChallengeRules struct {
-	Algorithm  string   `json:"algorithm,omitempty" yaml:"algorithm,omitempty"`
-	Difficulty int      `json:"difficulty,omitempty" yaml:"difficulty,omitempty"`
-	ReportAs   int      `json:"report_as,omitempty" yaml:"report_as,omitempty"`
-	Extensions []string `json:"extensions,omitempty" yaml:"extensions,omitempty"`
+	Algorithm        string   `json:"algorithm,omitempty" yaml:"algorithm,omitempty"`
+	Difficulty       int      `json:"difficulty,omitempty" yaml:"difficulty,omitempty"`
+	ReportAs         int      `json:"report_as,omitempty" yaml:"report_as,omitempty"`
+	Extensions       []string `json:"extensions,omitempty" yaml:"extensions,omitempty"`
+	CookieExpiration string   `json:"cookieExpiration,omitempty" yaml:"cookieExpiration,omitempty"`
 }
 
 var (
@@ -223,6 +224,7 @@ var (
 	ErrChallengeExtensionUnknown  = errors.New("config.ChallengeRules: unknown challenge extension")
 	ErrChallengeExtensionEmpty    = errors.New("config.ChallengeRules: extension name must not be empty")
 	ErrChallengeExtensionRepeated = errors.New("config.ChallengeRules: extension name was repeated")
+	ErrChallengeCookieExpiration  = errors.New("config.ChallengeRules: cookieExpiration must be a positive duration such as 90m or 24h")
 )
 
 func (cr ChallengeRules) Valid() error {
@@ -238,6 +240,12 @@ func (cr ChallengeRules) Valid() error {
 
 	if cr.Difficulty > 64 {
 		errs = append(errs, fmt.Errorf("%w, got: %d", ErrChallengeDifficultyTooHigh, cr.Difficulty))
+	}
+
+	if cr.CookieExpiration != "" {
+		if d, err := time.ParseDuration(cr.CookieExpiration); err != nil || d <= 0 {
+			errs = append(errs, fmt.Errorf("%w, got: %q", ErrChallengeCookieExpiration, cr.CookieExpiration))
+		}
 	}
 
 	if len(cr.Extensions) != 0 {
@@ -259,6 +267,22 @@ func (cr ChallengeRules) Valid() error {
 	}
 
 	return nil
+}
+
+// GetCookieExpiration returns the authorization cookie lifetime for this
+// challenge rule. Rules without a valid cookieExpiration inherit def, which is
+// the process-wide COOKIE_EXPIRATION_TIME.
+func (cr *ChallengeRules) GetCookieExpiration(def time.Duration) time.Duration {
+	if cr == nil || cr.CookieExpiration == "" {
+		return def
+	}
+
+	d, err := time.ParseDuration(cr.CookieExpiration)
+	if err != nil || d <= 0 {
+		return def
+	}
+
+	return d
 }
 
 type BotOrImport struct {

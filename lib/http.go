@@ -612,10 +612,10 @@ func (s *Server) ServeHTTPNext(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) signJWT(claims jwt.MapClaims) (string, error) {
+func (s *Server) signJWT(claims jwt.MapClaims, expiration time.Duration) (string, error) {
 	claims["iat"] = time.Now().Unix()
 	claims["nbf"] = time.Now().Add(-1 * time.Minute).Unix()
-	claims["exp"] = time.Now().Add(s.opts.CookieExpiration).Unix()
+	claims["exp"] = time.Now().Add(expiration).Unix()
 
 	if len(s.hs512Secret) == 0 {
 		return jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims).SignedString(s.ed25519Priv)

@@ -1,0 +1,22 @@
+bots:
+  - name: expiring-browser
+    user_agent_regex: Mozilla
+    action: CHALLENGE
+    challenge:
+      algorithm: fast
+      difficulty: 0
+      cookieExpiration: 90s
+
+dnsbl: false
+
+status_codes:
+  CHALLENGE: 200
+  DENY: 200
+
+thresholds:
+  - name: minimal-suspicion
+    expression: "true"
+    action: CHALLENGE
+    challenge:
+      algorithm: fast
+      difficulty: 0

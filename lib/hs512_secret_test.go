@@ -26,7 +26,7 @@ func TestHS512SecretMinimumLength(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := srv.signJWT(jwt.MapClaims{}); err != nil {
+			if _, err := srv.signJWT(jwt.MapClaims{}, srv.opts.CookieExpiration); err != nil {
 				t.Fatalf("valid signing configuration failed: %v", err)
 			}
 		})

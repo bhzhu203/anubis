@@ -61,7 +61,7 @@ func tokenForRule(t *testing.T, srv *Server, rule *policy.Bot) string {
 		"method":     "fast",
 		"policyRule": rule.Hash(),
 		"action":     string(config.RuleChallenge),
-	})
+	}, srv.opts.CookieExpiration)
 	if err != nil {
 		t.Fatalf("can't sign JWT: %v", err)
 	}

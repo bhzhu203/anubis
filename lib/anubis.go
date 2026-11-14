@@ -840,7 +840,9 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 	if s.opts.DifficultyInJWT {
 		claims["difficulty"] = rule.Challenge.Difficulty
 	}
-	tokenString, err = s.signJWT(claims)
+
+	authExpiration := rule.Challenge.GetCookieExpiration(s.opts.CookieExpiration)
+	tokenString, err = s.signJWT(claims, authExpiration)
 
 	if err != nil {
 		lg.ErrorContext(r.Context(), "failed to sign JWT", "err", err)
@@ -849,7 +851,7 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.setAuthCookie(w, rule, CookieOpts{Path: cookiePath, Host: r.Host, Value: tokenString})
+	s.setAuthCookie(w, rule, CookieOpts{Path: cookiePath, Host: r.Host, Value: tokenString, Expiry: authExpiration})
 
 	if origReferer := chall.Metadata["Referer"]; origReferer != "" {
 		s.SetCookie(w, CookieOpts{

@@ -1,0 +1,233 @@
+# Anubis 配置样例：PassChallenge 失败状态 / UA-IP 绑定 / 规则级 cookie / JSON 监控 / WASM 挑战算法 / 规则级有效期
+# 各项能力全部可选，缺省值 = 上游原始行为。
+# 启动：anubis --policy-fname anubis-config-sample.yaml
+
+bots:
+  - name: generic-browser
+    action: CHALLENGE
+    user_agent_regex: Mozilla
+    # 防 GPU/ASIC：hashx（难度按前导 bit 计，与 fast 的 nibble 刻度不同）。
+    # 详见文末第 5 节；不需要时删掉 challenge 块即回到默认 fast。
+    challenge:
+      algorithm: hashx
+      difficulty: 16
+      # 可选：本规则签发的认证 cookie 有效期，覆盖全局 COOKIE_EXPIRATION_TIME。
+      cookieExpiration: 1h
+
+# ---------------------------------------------------------------------------
+# 1) pass-challenge 失败时的返回方式
+#    getChallenge 返回 store.ErrNotFound（过期/不存在/已被清理）或
+#    challenge 已被使用（double-spend）时的响应。
+#
+#    invalidChallengeStatus:
+#      500 (默认)  保持上游行为：HTTP 500 + internal_server_error
+#      400         返回 HTTP 400，提示 challenge_not_found / challenge_already_used
+#      302         302 回跳已校验的 redir（redir 指向 pass-challenge/check 自身时退化为 400）
+#
+#    真实存储故障（decode/IO/连接失败）永远返回 500，不受此配置影响。
+# ---------------------------------------------------------------------------
+passChallenge:
+  invalidChallengeStatus: 302
+
+  # -------------------------------------------------------------------------
+  # 1.1) 按规则下发独立的认证 cookie（可选，默认 false）
+  #
+  #    false (默认)：所有挑战规则共用一个认证 cookie（上游行为）。
+  #      同一客户端交替命中两条 CHALLENGE 规则时，cookie 里的 policyRule
+  #      每次都不匹配，表现为每跨规则导航一次就重新挑战一次。
+  #
+  #    true：认证 cookie 名追加规则哈希（如 ...-auth-a1b2c3d4），
+  #      每条规则各挑战一次后并存，跨规则导航不再互相覆盖。
+  #      旧的未加后缀 cookie 仍会被接受，直到过期。
+  #
+  #    注意：按固定 cookie 名读取认证 JWT 的下游组件（如部分 HAProxy
+  #    配置）需要改为前缀匹配，或保持 false。
+  # -------------------------------------------------------------------------
+  ruleScopedCookies: true
+
+  # -------------------------------------------------------------------------
+  # 2) UA/IP 绑定校验（防“复制 pass-challenge URL 给多个 IP/UA 的爬虫集群”）
+  #
+  #    mode:
+  #      off (默认)  不校验，完全保持上游行为
+  #      monitor     只记录到 /telemetry，不拦截
+  #      enforce     不匹配时拦截
+  #
+  #    action（仅 enforce 生效）:
+  #      rechallenge (默认)  消费旧 challenge + 清 auth/test cookie，302 重新挑战
+  #      deny                消费旧 challenge + 清 cookie，403 challenge_binding_failed
+  #
+  #    checkUserAgent / checkIP：默认都为 true；enforce 时不能同时关闭。
+  #    ipv4Prefix / ipv6Prefix：IP 网段容差，默认 24 / 48。
+  #      0 = 整个地址族（最宽松），32/128 = 精确 IP（最严格）。
+  #      metadata 缺失或 IP 解析失败时 fail-open（放行并记录）。
+  #
+  #    注意：X-Real-IP 的可靠程度取决于反向代理是否覆盖该头；
+  #    绑定不是认证，不能防“伪造 UA + 同网段代理”。
+  # -------------------------------------------------------------------------
+  binding:
+    mode: monitor
+    action: rechallenge
+    checkUserAgent: true
+    checkIP: true
+    ipv4Prefix: 24
+    ipv6Prefix: 48
+
+# ---------------------------------------------------------------------------
+# 3) JSON 全局监控（GET /telemetry，挂在现有 metrics 监听器上）
+#
+#    默认关闭：enabled: false 时不创建 recorder，路由不注册（404）。
+#    开启方式二选一（配置文件优先）：
+#      a) 本文件 metrics.telemetry.enabled: true
+#      b) 启动参数 --metrics-telemetry（或环境变量 METRICS_TELEMETRY=true）
+#
+#    数据只保存在进程内存，有界、不落盘，重启清零。
+#    复用 metrics 的 TLS/mTLS 和 BasicAuth；无 BasicAuth 时启动会打 warning，
+#    建议绑定 127.0.0.1。
+#
+#    /telemetry 输出重点（伪装爬虫集群）：
+#      networks.topByFailures / topByUserAgentDiversity / topByNotFound
+#      userAgents.top（UA 只存 hash 和分类，不存原文）
+#      anomalies.recent（binding mismatch、double-spend、not-found 等）
+#    只输出网段（前缀）与 UA hash，绝不输出原始 IP、完整 UA、URL。
+# ---------------------------------------------------------------------------
+metrics:
+  bind: "127.0.0.1:9090"
+  network: tcp
+  # 可选：保护 /metrics 与 /telemetry
+  # basicAuth:
+  #   username: metrics
+  #   password: change-me
+  telemetry:
+    enabled: true
+    maxNetworks: 1024    # 1..8192，默认 1024
+    maxEvents: 100       # 1..4096，默认 100
+    maxUserAgents: 512   # 1..8192，默认 512
+    topN: 20             # 1..500，默认 20
+    runtimeStats: true   # 输出 goroutine/heap/GC 概览，默认 true
+
+# ---------------------------------------------------------------------------
+# 4) 独立的 500 / 崩溃日志（可选，默认关闭）
+#
+#    false (默认)：不创建错误日志，行为与上游一致。
+#    true：把 HTTP 5xx 响应和进程内 panic 额外写入独立文件，便于事后调查。
+#
+#    记录内容：
+#      - 所有 HTTP 5xx（错误页 500/503、MakeChallenge 的 JSON 500）
+#      - recover 到的 panic（记录完整堆栈 + 全部 goroutine 后仍重新抛出，
+#        保持 net/http 原有行为）
+#      每条 JSON 含 host/method/path/query/remote_addr/x_real_ip/
+#      x_forwarded_for/user_agent/referer/challenge_id/asn，
+#      以及 status/message/code（code 可直接粘贴给维护者解码）
+#      或 panic 值、stack/goroutines。
+#
+#    注意：
+#      - enabled 时 file 必填；启动时会检查可写，不可写则启动失败。
+#      - 与 logging.sink 完全独立，不改变 fail2ban 匹配的常规日志行。
+#      - 日志含完整 UA/IP/查询串，建议放到仅管理员可读的目录并配合
+#        logrotate（或使用下面的内置轮转参数）。
+# ---------------------------------------------------------------------------
+# errorLog:
+#   enabled: true
+#   file: /var/log/anubis/errors.log
+#   maxBytes: 104857600  # 单文件上限，默认 100Mi
+#   maxBackups: 3        # 保留备份数，默认 3
+#   maxAge: 7            # 备份保留天数，默认 7
+#   compress: true       # 压缩旧文件，默认 true
+#   useLocalTime: false  # 轮转文件名使用本地时间，默认 false
+#   includeStack: true   # 记录堆栈（panic 时含全部 goroutine），默认 true
+
+errorLog:
+  enabled: true
+  # 本机试跑用相对路径；生产建议改成 /var/log/anubis/errors.log
+  file: ./var/anubis-errors.log
+  maxBytes: 104857600
+  maxBackups: 3
+  maxAge: 7
+  compress: true
+  useLocalTime: false
+  includeStack: true
+
+# ---------------------------------------------------------------------------
+# 5) 更强的挑战算法（抗 GPU/ASIC，可选，默认 fast）
+#
+#    fast / slow：JS SHA-256。slow 只是 fast 的废弃别名，强度完全相同，
+#    不要用 slow 当加固手段。
+#
+#    以下为 WASM 实现（需要二进制内置 web/static/wasm 产物：
+#    npm run assets 或 make build 会编译；只 go build 且产物缺失时，
+#    启用这些算法会在启动 Setup 阶段失败）：
+#
+#      hashx      ASIC/GPU 抗性最好，专为 CPU 设计，推荐
+#      argon2id   内存硬，限制 GPU 并行；服务端校验也有内存开销
+#      sha256     仅作兼容，已有现成求解工具，不推荐
+#
+#    难度刻度不同：fast/slow 按前导 nibble，WASM 算法按前导 bit。
+#    近似换算：fast 2/4/6 ≈ hashx 7/15/20 ≈ argon2id 2/4/6。
+#    hashx 起步建议 16，低端移动设备可降到 14~15；上限统一为 64。
+#
+#    没有全局 algorithm 开关（--difficulty 只改 fast 难度），必须写在
+#    具体规则上。本文件顶部的 generic-browser 已经是这种写法：
+#
+#      bots:
+#        - name: generic-browser
+#          action: CHALLENGE
+#          user_agent_regex: Mozilla
+#          challenge:
+#            algorithm: hashx
+#            difficulty: 16
+#
+#    注意执行顺序：bot 规则按顺序匹配，第一条 ALLOW/DENY/CHALLENGE 直接
+#    返回；thresholds 只在没有任何 bot 规则命中终态时才评估。因此
+#    generic-browser 命中后，thresholds 里再写 algorithm 不会再生效。
+#    要按权重分档（普通用户 fast、可疑流量 hashx），应把相关规则改成
+#    WEIGH，再用 thresholds 下发：
+#
+#      thresholds:
+#        - name: moderate-suspicion
+#          expression:
+#            all:
+#              - weight >= 10
+#              - weight < 20
+#          action: CHALLENGE
+#          challenge:
+#            algorithm: hashx
+#            difficulty: 16
+#
+#    客户端未启用 WebAssembly 时会自动回退 wasm2js（纯 JS 解释执行）：
+#    同样难度下明显更慢，且进度条不更新。上线前用真实手机完整过一次。
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# 6) 规则级认证 cookie 有效期（可选，默认继承全局 COOKIE_EXPIRATION_TIME）
+#
+#    字段位置：challenge.cookieExpiration。bots 规则和 thresholds 的
+#    challenge 块都可以写；值必须是正数的 Go duration 字符串（如 30m、24h），
+#    写错或 <= 0 会在启动时配置校验失败。
+#
+#    语义：
+#      - 只覆盖“这条规则通过后签发的认证 cookie”的有效期；
+#      - JWT 的 exp 与浏览器 Set-Cookie: Expires 同步生效，不会错位；
+#      - 未设置 / 空字符串：继承全局（--cookie-expiration-time，默认 7 天）；
+#      - 只影响新签发的 cookie：存量 cookie 的 exp 已固化，到期前不会缩短；
+#      - 与 passChallenge.ruleScopedCookies 配合时，各规则 cookie 独立并存，
+#        不同有效期互不覆盖；
+#      - Anubis 不按访问次数计数，“N 次后重新挑战”只能用短有效期近似。
+#
+#    示例（本文件顶部的 generic-browser 已启用 1h）：
+#
+#      challenge:
+#        algorithm: hashx
+#        difficulty: 16
+#        cookieExpiration: 1h
+#
+#    想对敏感路径提高重验频率，不必改全局值，只改该规则：
+#
+#      - name: challenge-collection-dir
+#        action: CHALLENGE
+#        path_regex: '(^/collection(/|$))'
+#        challenge:
+#          difficulty: 5
+#          algorithm: fast
+#          cookieExpiration: 1h
+# ---------------------------------------------------------------------------
