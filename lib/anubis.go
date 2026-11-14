@@ -340,6 +340,10 @@ func (s *Server) maybeReverseProxy(w http.ResponseWriter, r *http.Request, httpS
 	if err != nil {
 		lg.ErrorContext(r.Context(), "check failed", "err", err)
 		localizer := localization.GetLocalizer(r)
+		if errors.Is(err, policy.ErrInvalidRequestPath) {
+			s.respondWithStatus(w, r, localizer.T("invalid_redirect"), "", http.StatusBadRequest)
+			return
+		}
 		s.respondWithError(w, r, fmt.Sprintf("%s \"maybeReverseProxy\"", localizer.T("internal_server_error")), makeCode(err))
 		return
 	}
@@ -553,6 +557,17 @@ func (s *Server) MakeChallenge(w http.ResponseWriter, r *http.Request) {
 	cr, rule, err := s.check(r, lg)
 	if err != nil {
 		lg.ErrorContext(r.Context(), "check failed", "err", err)
+		if errors.Is(err, policy.ErrInvalidRequestPath) {
+			w.WriteHeader(http.StatusBadRequest)
+			if err := encoder.Encode(struct {
+				Error string `json:"error"`
+			}{
+				Error: localizer.T("invalid_redirect"),
+			}); err != nil {
+				lg.ErrorContext(r.Context(), "failed to encode error response", "err", err)
+			}
+			return
+		}
 		s.logServerError(r, http.StatusInternalServerError, fmt.Sprintf("%s \"makeChallenge\"", localizer.T("internal_server_error")), "", err)
 		w.WriteHeader(http.StatusInternalServerError)
 		err := encoder.Encode(struct {
@@ -663,6 +678,10 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 	cr, rule, err := s.check(r, lg)
 	if err != nil {
 		lg.ErrorContext(r.Context(), "check failed", "err", err)
+		if errors.Is(err, policy.ErrInvalidRequestPath) {
+			s.respondWithStatus(w, r, localizer.T("invalid_redirect"), "", http.StatusBadRequest)
+			return
+		}
 		s.respondWithError(w, r, fmt.Sprintf("%s \"passChallenge\"", localizer.T("internal_server_error")), makeCode(err))
 		return
 	}
@@ -783,7 +802,9 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 				return
 			case errors.Is(err, challenge.ErrInvalidFormat), errors.Is(err, challenge.ErrMissingField):
 				lg.ErrorContext(r.Context(), "invalid challenge format", "err", err)
-				s.respondWithError(w, r, cerr.PublicReason, makeCode(err))
+				// Missing or malformed submission fields are caused by the
+				// client, so reject them as a bad request instead of a 500.
+				s.respondWithStatus(w, r, cerr.PublicReason, makeCode(err), http.StatusBadRequest)
 				return
 			}
 		}

@@ -17,6 +17,11 @@ import (
 
 var (
 	ErrMisconfiguration = errors.New("[unexpected] policy: administrator misconfiguration")
+	// ErrInvalidRequestPath marks a path taken from the request (the URL, a
+	// forwarded URI header, or the redir target) that cannot be evaluated.
+	// Unlike ErrMisconfiguration this is caused by client input, so callers
+	// should reject it as a bad request instead of a server error.
+	ErrInvalidRequestPath = errors.New("policy: invalid request path")
 )
 
 type RemoteAddrChecker struct {
@@ -204,7 +209,7 @@ func (pc *ParsedConfig) ValidateRequestPath(r *http.Request) error {
 		if original != "" {
 			u, err := url.ParseRequestURI(original)
 			if err != nil {
-				return ErrMisconfiguration
+				return fmt.Errorf("%w: X-Original-Uri is not a valid request URI", ErrInvalidRequestPath)
 			}
 			paths = append(paths, u.Path)
 		}
@@ -215,7 +220,7 @@ func (pc *ParsedConfig) ValidateRequestPath(r *http.Request) error {
 	for _, p := range paths {
 		for segment := range strings.SplitSeq(p, "/") {
 			if segment == "." || segment == ".." {
-				return ErrMisconfiguration
+				return fmt.Errorf("%w: dot segment in %q", ErrInvalidRequestPath, p)
 			}
 		}
 	}

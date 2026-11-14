@@ -161,8 +161,8 @@ func TestValidateRequestPathChecksRedirTarget(t *testing.T) {
 		if err != nil {
 			t.Fatalf("http.NewRequest: %v", err)
 		}
-		if err := pc.ValidateRequestPath(req); !errors.Is(err, ErrMisconfiguration) {
-			t.Errorf("ValidateRequestPath(redir=%q) = %v, want ErrMisconfiguration", redir, err)
+		if err := pc.ValidateRequestPath(req); !errors.Is(err, ErrInvalidRequestPath) {
+			t.Errorf("ValidateRequestPath(redir=%q) = %v, want ErrInvalidRequestPath", redir, err)
 		}
 	}
 
@@ -202,5 +202,19 @@ func TestPolicyTargetURLWithBasePrefix(t *testing.T) {
 	target := policyTargetURL(req)
 	if target == nil || target.Path != "/admin" {
 		t.Fatalf("policyTargetURL() = %v, want path /admin", target)
+	}
+}
+
+func TestValidateRequestPathRejectsMalformedForwardedURI(t *testing.T) {
+	pc := &ParsedConfig{SubrequestMode: true}
+
+	req, err := http.NewRequest(http.MethodGet, "http://example.com/.within.website/", nil)
+	if err != nil {
+		t.Fatalf("http.NewRequest: %v", err)
+	}
+	req.Header.Set("X-Forwarded-Uri", "http://[::1")
+
+	if err := pc.ValidateRequestPath(req); !errors.Is(err, ErrInvalidRequestPath) {
+		t.Errorf("ValidateRequestPath() = %v, want ErrInvalidRequestPath", err)
 	}
 }
