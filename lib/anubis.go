@@ -650,7 +650,10 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		lg.WarnContext(r.Context(), "user has cookies disabled, this is not an anubis bug")
-		s.respondWithError(w, r, localizer.T("cookies_disabled"), "")
+		// The client failed to return the verification cookie, so this request
+		// cannot be verified. That is a client-side condition, not a server
+		// error, so answer with 400 instead of logging it as a 500.
+		s.respondWithStatus(w, r, localizer.T("cookies_disabled"), "", http.StatusBadRequest)
 		return
 	}
 
