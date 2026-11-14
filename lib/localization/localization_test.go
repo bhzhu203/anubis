@@ -215,3 +215,20 @@ func TestAcceptLanguageUndetermined(t *testing.T) {
 		})
 	}
 }
+
+func TestSimpleLocalizerFallsBackToEnglish(t *testing.T) {
+	service := NewLocalizationService()
+	th := &SimpleLocalizer{Localizer: service.GetLocalizer("th")}
+	en := &SimpleLocalizer{Localizer: service.GetLocalizer("en")}
+
+	// th.json ships without these keys. T used to panic through MustLocalize,
+	// turning every challenge page served to a Thai browser into a 500.
+	for _, key := range []string{"simplified_explanation", "missing_required_forwarded_headers"} {
+		t.Run(key, func(t *testing.T) {
+			want := en.T(key)
+			if got := th.T(key); got != want {
+				t.Errorf("expected English fallback %q, got %q", want, got)
+			}
+		})
+	}
+}

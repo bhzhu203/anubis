@@ -116,9 +116,19 @@ type SimpleLocalizer struct {
 	Localizer *i18n.Localizer
 }
 
-// T provides a concise way to localize messages
+// T provides a concise way to localize messages. An incomplete translation
+// (a locale file that lacks the message) falls back to English instead of
+// panicking: a missing string must not take the challenge page down.
 func (sl *SimpleLocalizer) T(messageID string) string {
-	return sl.Localizer.MustLocalize(&i18n.LocalizeConfig{MessageID: messageID})
+	msg, err := sl.Localizer.Localize(&i18n.LocalizeConfig{MessageID: messageID})
+	if err == nil {
+		return msg
+	}
+	fallback := NewLocalizationService().GetLocalizer("en")
+	if msg, err := fallback.Localize(&i18n.LocalizeConfig{MessageID: messageID}); err == nil {
+		return msg
+	}
+	return messageID
 }
 
 // Get the language that is used by the localizer by retrieving a well-known string that is required to be present
