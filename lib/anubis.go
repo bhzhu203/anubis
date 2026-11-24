@@ -696,7 +696,7 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.opts.Telemetry.RecordChallengeLookup(r, r.FormValue("id"), err)
 		lg.ErrorContext(r.Context(), "getChallenge failed", "err", err)
-		if errors.Is(err, store.ErrNotFound) && s.respondChallengeUnavailable(w, r, lg, redir, redirURL, "not_found", "challenge_not_found") {
+		if errors.Is(err, store.ErrNotFound) && s.respondChallengeUnavailable(w, r, lg, rule, redir, redirURL, "not_found", "challenge_not_found") {
 			return
 		}
 		s.respondWithError(w, r, fmt.Sprintf("%s: %s", localizer.T("internal_server_error"), "getChallenge failed"), makeCode(err))
@@ -706,7 +706,7 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 	if chall.Spent {
 		s.opts.Telemetry.RecordDoubleSpend(r, chall.ID)
 		lg.ErrorContext(r.Context(), "double spend prevented", "reason", "double_spend")
-		if s.respondChallengeUnavailable(w, r, lg, redir, redirURL, "double_spend", "challenge_already_used") {
+		if s.respondChallengeUnavailable(w, r, lg, rule, redir, redirURL, "double_spend", "challenge_already_used") {
 			return
 		}
 		s.respondWithError(w, r, fmt.Sprintf("%s: %s", localizer.T("internal_server_error"), "double_spend"), "")
@@ -899,7 +899,14 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 // respondChallengeUnavailable handles a missing or already-spent challenge
 // according to passChallenge.invalidChallengeStatus. It returns false when the
 // caller should keep the upstream HTTP 500 response.
-func (s *Server) respondChallengeUnavailable(w http.ResponseWriter, r *http.Request, lg *slog.Logger, redir string, redirURL *url.URL, reason, messageKey string) bool {
+//
+// With invalidChallengeStatus 302 the client is sent back to the challenge page
+// so it can solve a fresh challenge instead of being forwarded to the target.
+// The corresponding auth cookie is only cleared when it does not already
+// authorize this rule: deleting a pass that a concurrent successful submission
+// just issued would kick a legitimate client, and a still-valid pass already
+// lets the request through.
+func (s *Server) respondChallengeUnavailable(w http.ResponseWriter, r *http.Request, lg *slog.Logger, rule *policy.Bot, redir string, redirURL *url.URL, reason, messageKey string) bool {
 	status := s.policy.PassChallenge.GetInvalidChallengeStatus()
 	if status != http.StatusBadRequest && status != http.StatusFound {
 		return false
@@ -917,9 +924,60 @@ func (s *Server) respondChallengeUnavailable(w http.ResponseWriter, r *http.Requ
 		return true
 	}
 
-	lg.InfoContext(r.Context(), "challenge unavailable", "reason", reason, "status", http.StatusFound)
-	http.Redirect(w, r, redir, http.StatusFound)
+	if rule == nil || s.authCookieAuthorizes(r, rule) {
+		lg.InfoContext(r.Context(), "challenge unavailable", "reason", reason, "status", http.StatusFound, "redirect", "target")
+		http.Redirect(w, r, redir, http.StatusFound)
+		return true
+	}
+
+	s.clearAuthCookies(w, rule, CookieOpts{Path: cookiePath, Host: r.Host})
+
+	lg.InfoContext(r.Context(), "challenge unavailable", "reason", reason, "status", http.StatusFound, "redirect", "challenge_page")
+	http.Redirect(w, r, challengePageURL(redir), http.StatusFound)
 	return true
+}
+
+// authCookieAuthorizes reports whether r carries an auth cookie that would pass
+// this rule, mirroring the checks made on protected requests.
+func (s *Server) authCookieAuthorizes(r *http.Request, rule *policy.Bot) bool {
+	ckie, err := s.getAuthCookie(r, rule)
+	if err != nil {
+		return false
+	}
+	if err := ckie.Valid(); err != nil {
+		return false
+	}
+	if time.Now().After(ckie.Expires) && !ckie.Expires.IsZero() {
+		return false
+	}
+
+	token, err := jwt.ParseWithClaims(ckie.Value, jwt.MapClaims{}, s.getTokenKeyfunc(), jwt.WithExpirationRequired(), jwt.WithStrictDecoding())
+	if err != nil || !token.Valid {
+		return false
+	}
+
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok {
+		return false
+	}
+
+	policyRule, ok := claims["policyRule"].(string)
+	if !ok || policyRule != rule.Hash() {
+		return false
+	}
+
+	if s.opts.JWTRestrictionHeader != "" && claims["restriction"] != internal.SHA256sum(r.Header.Get(s.opts.JWTRestrictionHeader)) {
+		return false
+	}
+
+	return true
+}
+
+// challengePageURL builds the same-origin challenge page URL for redir. The
+// path checker unwraps redir, so the page is evaluated against the protected
+// target and does not loop through this handler.
+func challengePageURL(redir string) string {
+	return strings.TrimSuffix(anubis.BasePrefix, "/") + "/.within.website/?redir=" + url.QueryEscape(redir)
 }
 
 func (s *Server) isChallengeEndpoint(u *url.URL) bool {

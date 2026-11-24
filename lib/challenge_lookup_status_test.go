@@ -121,8 +121,11 @@ func TestChallengeUnavailableStatusNotFound(t *testing.T) {
 			if authCookie(srv, rec.Result()) != nil {
 				t.Fatal("unavailable challenge minted an auth cookie")
 			}
-			if tt.want == http.StatusFound && rec.Header().Get("Location") != "/" {
-				t.Fatalf("wanted redirect to /, got %q", rec.Header().Get("Location"))
+			if tt.want == http.StatusFound {
+				want := "/.within.website/?redir=" + url.QueryEscape("/")
+				if got := rec.Header().Get("Location"); got != want {
+					t.Fatalf("wanted redirect to %q, got %q", want, got)
+				}
 			}
 		})
 	}
