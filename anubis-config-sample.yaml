@@ -1,4 +1,4 @@
-# Anubis 配置样例：PassChallenge 失败状态 / UA-IP 绑定 / 规则级 cookie / JSON 监控 / WASM 挑战算法 / 规则级有效期
+# Anubis 配置样例：PassChallenge 失败状态 / UA-IP 绑定 / 规则级 cookie / JSON 监控 / WASM 挑战算法 / 规则级有效期 / 按域名 mascot 动画
 # 各项能力全部可选，缺省值 = 上游原始行为。
 # 启动：anubis --policy-fname anubis-config-sample.yaml
 
@@ -13,6 +13,15 @@ bots:
       difficulty: 16
       # 可选：本规则签发的认证 cookie 有效期，覆盖全局 COOKIE_EXPIRATION_TIME。
       cookieExpiration: 1h
+
+# 按域名切换挑战页动画（可选，默认所有域名都用 web/static/img/ 下的默认图）。
+# hosts 是「域名 → 变体名」的映射，一行一个域名；变体图放在
+# web/static/img/variants/<变体名>/{pensive,happy,reject}.webp。
+mascot:
+  hosts:
+    "yfn-us.example.com": ring
+    # "www.yfn-us.example.com": ring
+    # "*.yfn-us.example.com": ring
 
 # ---------------------------------------------------------------------------
 # 1) pass-challenge 失败时的返回方式
@@ -230,4 +239,36 @@ errorLog:
 #          difficulty: 5
 #          algorithm: fast
 #          cookieExpiration: 1h
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# 7) 按域名选择挑战页动画（可选，默认全部域名用默认图）
+#
+#    字段位置：顶层 mascot.hosts（域名模式 → 变体目录名），不是写在 bots
+#    规则里。多个域名就是一行一个：
+#
+#      mascot:
+#        hosts:
+#          "yfn-us.example.com": ring
+#          "www.yfn-us.example.com": ring
+#          "*.yfn-us.example.com": ring
+#
+#    变体图放在 web/static/img/variants/<变体名>/ 下，文件名固定为
+#    pensive.webp / happy.webp / reject.webp（挑战中 / 通过 / 失败），
+#    随 //go:embed static 自动打包。三个必须齐全，缺一个会在启动时报
+#    “mascot variant ... is missing ...” 并拒绝启动。
+#
+#    匹配规则：
+#      - 只比对请求 Host：自动去掉 :端口、忽略大小写、忽略末尾的点；
+#      - 精确域名优先；没命中再按 * glob 匹配（多个模式时按字典序取第一个）；
+#      - 没命中的域名使用 web/static/img/ 下的默认图（当前是 Y 动画）；
+#      - 只改图片路由，模板、main.mjs、缓存头都不变，成功/失败态自动跟随。
+#
+#    常见用法：
+#      - 只给一个域名换新动画、其它域名保持默认：只写那一个域名；
+#      - 想让所有域名都用新动画：把 variants/<变体名>/ 里的三张图直接
+#        覆盖到 web/static/img/ 即可，不需要任何配置。
+#
+#    排查：请求返回 404 说明变体文件缺失（正常情况启动就会失败）；
+#    返回默认图说明 Host 没匹配上，注意反代要保留原始 Host 头。
 # ---------------------------------------------------------------------------

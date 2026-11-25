@@ -342,6 +342,7 @@ type fileConfig struct {
 	Metrics       *Metrics             `json:"metrics,omitempty"`
 	Honeypot      *Honeypot            `json:"honeypot"`
 	GeoIP         *GeoIPDatabases      `json:"geoip,omitempty"`
+	Mascot        *Mascot              `json:"mascot,omitempty" yaml:"mascot,omitempty"`
 	PassChallenge *PassChallengeConfig `json:"passChallenge,omitempty"`
 	ErrorLog      *ErrorLog            `json:"errorLog,omitempty" yaml:"errorLog,omitempty"`
 }
@@ -403,6 +404,12 @@ func (c *fileConfig) Valid() error {
 		}
 	}
 
+	if c.Mascot != nil {
+		if err := c.Mascot.Valid(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
 	if c.PassChallenge != nil {
 		if err := c.PassChallenge.Valid(); err != nil {
 			errs = append(errs, err)
@@ -459,6 +466,7 @@ func Load(fin io.Reader, fname string) (*Config, error) {
 		Metrics:       c.Metrics,
 		Honeypot:      c.Honeypot,
 		GeoIP:         c.GeoIP,
+		Mascot:        c.Mascot,
 		PassChallenge: c.PassChallenge,
 		ErrorLog:      c.ErrorLog,
 	}
@@ -555,6 +563,7 @@ type Config struct {
 	Metrics       *Metrics
 	Honeypot      *Honeypot
 	GeoIP         *GeoIPDatabases
+	Mascot        *Mascot
 	PassChallenge *PassChallengeConfig
 	ErrorLog      *ErrorLog
 }
@@ -568,6 +577,12 @@ func (c Config) Valid() error {
 
 	for _, b := range c.Bots {
 		if err := b.Valid(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	if c.Mascot != nil {
+		if err := c.Mascot.Valid(); err != nil {
 			errs = append(errs, err)
 		}
 	}

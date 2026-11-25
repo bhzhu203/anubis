@@ -63,6 +63,7 @@ type ParsedConfig struct {
 	Dns               *dns.Dns
 	Logger            *slog.Logger
 	Metrics           *config.Metrics
+	Mascot            *config.Mascot
 	PassChallenge     *config.PassChallengeConfig
 	ErrorLog          *slog.Logger
 	ErrorLogConfig    *config.ErrorLog
@@ -77,6 +78,7 @@ func newParsedConfig(orig *config.Config) *ParsedConfig {
 		OpenGraph:     orig.OpenGraph,
 		StatusCodes:   orig.StatusCodes,
 		Metrics:       orig.Metrics,
+		Mascot:        orig.Mascot,
 		PassChallenge: orig.PassChallenge,
 	}
 }
