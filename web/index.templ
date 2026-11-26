@@ -63,7 +63,12 @@ templ base(title string, body templ.Component, impressum *config.Impressum, hone
             flex-wrap: wrap;
             gap: 0.75rem;
             justify-content: center;
-            margin: 1.5rem 0 0.75rem;
+            margin: 2rem 0 1rem;
+        }
+
+        .error-diagnostics {
+            margin: 1.5rem 0 0;
+            font-size: 0.85rem;
         }
 
         .action-button {
@@ -141,9 +146,6 @@ templ errorPage(message, mail, code, retry string, localizer *localization.Simpl
 	<div class="centered-div">
 		<img id="image" alt="Sad Anubis" style="width:100%;max-width:256px;" src={ anubis.BasePrefix + "/.within.website/x/cmd/anubis/static/img/reject.webp?cacheBuster=" + anubis.Version }/>
 		<p>{ message }.</p>
-		if code != "" {
-			<code><pre>{ code }</pre></code>
-		}
 		<div class="actions">
 			if retry != "" {
 				<a class="action-button primary" href={ retry }>{ localizer.T("try_again") }</a>
@@ -159,6 +161,11 @@ templ errorPage(message, mail, code, retry string, localizer *localization.Simpl
 					{ mail }
 				</a>
 			</p>
+		}
+		if code != "" {
+			<div class="error-diagnostics">
+				<code><pre>{ code }</pre></code>
+			</div>
 		}
 	</div>
 }

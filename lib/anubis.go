@@ -632,6 +632,29 @@ func (s *Server) validateExtension(name string, r *http.Request, lg *slog.Logger
 	return ext.Validate(r, lg, in)
 }
 
+// challengeRuleMismatch reports why a stored challenge cannot be redeemed against
+// the currently matching rule, or "" if it can.
+func challengeRuleMismatch(cr policy.CheckResult, rule *policy.Bot, chall *challenge.Challenge) string {
+	switch {
+	case cr.Rule != config.RuleChallenge:
+		return "not_a_challenge"
+	case rule == nil:
+		return "no_matching_rule"
+	case rule.Challenge == nil:
+		return "rule_has_no_challenge"
+	case chall.PolicyRuleHash != rule.Hash():
+		return "policy_rule_changed"
+	case chall.Method != rule.Challenge.Algorithm:
+		return "method_changed"
+	case chall.Difficulty != rule.Challenge.Difficulty:
+		return "difficulty_changed"
+	case !slices.Equal(chall.Extensions, rule.Challenge.Extensions):
+		return "extensions_changed"
+	default:
+		return ""
+	}
+}
+
 func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 	if !prepareChallengeForm(w, r) {
 		return
@@ -713,10 +736,23 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if cr.Rule != config.RuleChallenge || rule == nil || rule.Challenge == nil ||
-		chall.PolicyRuleHash != rule.Hash() || chall.Method != rule.Challenge.Algorithm ||
-		chall.Difficulty != rule.Challenge.Difficulty || !slices.Equal(chall.Extensions, rule.Challenge.Extensions) {
-		s.respondWithStatus(w, r, localizer.T("internal_server_error"), makeCode(challenge.ErrFailed), http.StatusForbidden)
+	if reason := challengeRuleMismatch(cr, rule, chall); reason != "" {
+		storedRuleHash, storedMethod, storedDifficulty := chall.PolicyRuleHash, chall.Method, chall.Difficulty
+		currentRuleHash, currentMethod, currentDifficulty := "", "", 0
+		if rule != nil && rule.Challenge != nil {
+			currentRuleHash, currentMethod, currentDifficulty = rule.Hash(), rule.Challenge.Algorithm, rule.Challenge.Difficulty
+		}
+		lg.InfoContext(r.Context(), "challenge rejected, policy no longer matches the one it was issued for",
+			"challenge", chall.ID,
+			"reason", reason,
+			"stored_rule_hash", storedRuleHash,
+			"stored_method", storedMethod,
+			"stored_difficulty", storedDifficulty,
+			"current_rule_hash", currentRuleHash,
+			"current_method", currentMethod,
+			"current_difficulty", currentDifficulty,
+		)
+		s.respondWithStatus(w, r, localizer.T("challenge_rule_mismatch"), "", http.StatusForbidden)
 		return
 	}
 
