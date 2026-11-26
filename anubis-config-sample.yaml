@@ -17,9 +17,11 @@ bots:
 # 按域名切换挑战页动画（可选，默认所有域名都用 web/static/img/ 下的默认图）。
 # hosts 是「域名 → 变体名」的映射，一行一个域名；变体图放在
 # web/static/img/variants/<变体名>/{pensive,happy,reject}.webp。
+# 内置两套字标：ring = ODM，oem = OEM；也可放自己的变体目录。
 mascot:
   hosts:
     "yfn-us.example.com": ring
+    # "yfn-oem.example.com": oem
     # "www.yfn-us.example.com": ring
     # "*.yfn-us.example.com": ring
 
@@ -250,8 +252,12 @@ errorLog:
 #      mascot:
 #        hosts:
 #          "yfn-us.example.com": ring
-#          "www.yfn-us.example.com": ring
+#          "yfn-oem.example.com": oem
 #          "*.yfn-us.example.com": ring
+#
+#    内置变体：web/static/img/variants/ring/（ODM 字标）和
+#    variants/oem/（OEM 字标），都是「银戒指 O + 金属字母」同一套风格，
+#    区别只在第二、三个字母和宝石状态；两个域名可以各选一套。
 #
 #    变体图放在 web/static/img/variants/<变体名>/ 下，文件名固定为
 #    pensive.webp / happy.webp / reject.webp（挑战中 / 通过 / 失败），
@@ -266,6 +272,7 @@ errorLog:
 #
 #    常见用法：
 #      - 只给一个域名换新动画、其它域名保持默认：只写那一个域名；
+#      - 两个品牌域名各用一套：ODM 域名写 ring，OEM 域名写 oem；
 #      - 想让所有域名都用新动画：把 variants/<变体名>/ 里的三张图直接
 #        覆盖到 web/static/img/ 即可，不需要任何配置。
 #
