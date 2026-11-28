@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -10,8 +11,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
 var (
@@ -291,6 +290,10 @@ type BotOrImport struct {
 }
 
 func (boi *BotOrImport) Valid() error {
+	return boi.valid(true)
+}
+
+func (boi *BotOrImport) valid(strict bool) error {
 	if boi.BotConfig != nil && boi.ImportStatement != nil {
 		return ErrCantSetBotAndImportValuesAtOnce
 	}
@@ -300,7 +303,7 @@ func (boi *BotOrImport) Valid() error {
 	}
 
 	if boi.ImportStatement != nil {
-		return boi.ImportStatement.Valid()
+		return boi.ImportStatement.load(strict)
 	}
 
 	return ErrMustSetBotOrImportRules
@@ -345,9 +348,19 @@ type fileConfig struct {
 	Mascot        *Mascot              `json:"mascot,omitempty" yaml:"mascot,omitempty"`
 	PassChallenge *PassChallengeConfig `json:"passChallenge,omitempty"`
 	ErrorLog      *ErrorLog            `json:"errorLog,omitempty" yaml:"errorLog,omitempty"`
+	// StrictConfigParsing rejects unknown configuration fields when true. It
+	// defaults to true when unset.
+	StrictConfigParsing *bool `json:"strictConfigParsing,omitempty" yaml:"strictConfigParsing,omitempty"`
 }
 
-func (c *fileConfig) Valid() error {
+func (c *fileConfig) getStrictConfigParsing() bool {
+	if c == nil || c.StrictConfigParsing == nil {
+		return true
+	}
+	return *c.StrictConfigParsing
+}
+
+func (c *fileConfig) valid(strict bool) error {
 	var errs []error
 
 	if len(c.Bots) == 0 {
@@ -355,7 +368,7 @@ func (c *fileConfig) Valid() error {
 	}
 
 	for i, b := range c.Bots {
-		if err := b.Valid(); err != nil {
+		if err := b.valid(strict); err != nil {
 			errs = append(errs, fmt.Errorf("bot %d: %w", i, err))
 		}
 	}
@@ -444,11 +457,23 @@ func Load(fin io.Reader, fname string) (*Config, error) {
 		Honeypot: new((Honeypot{}).Default()),
 	}
 
-	if err := yaml.NewYAMLToJSONDecoder(fin).Decode(&c); err != nil {
+	data, err := io.ReadAll(fin)
+	if err != nil {
+		return nil, fmt.Errorf("can't read policy config %s: %w", fname, err)
+	}
+
+	probe := &fileConfig{}
+	if err := decodeYAMLDocument(bytes.NewReader(data), false, probe); err != nil {
 		return nil, fmt.Errorf("can't parse policy config YAML %s: %w", fname, err)
 	}
 
-	if err := c.Valid(); err != nil {
+	strict := probe.getStrictConfigParsing()
+
+	if err := decodeYAMLDocument(bytes.NewReader(data), strict, c); err != nil {
+		return nil, fmt.Errorf("can't parse policy config YAML %s: %w", fname, err)
+	}
+
+	if err := c.valid(strict); err != nil {
 		return nil, err
 	}
 
@@ -481,7 +506,7 @@ func Load(fin io.Reader, fname string) (*Config, error) {
 
 	for _, boi := range c.Bots {
 		if boi.ImportStatement != nil {
-			if err := boi.load(); err != nil {
+			if err := boi.load(strict); err != nil {
 				validationErrs = append(validationErrs, err)
 				continue
 			}

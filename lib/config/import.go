@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -102,7 +103,7 @@ func (is *ImportStatement) open() (fs.File, error) {
 	return os.Open(is.Import)
 }
 
-func (is *ImportStatement) load() error {
+func (is *ImportStatement) load(strict bool) error {
 	fin, err := is.open()
 	if err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrInvalidImportStatement, is.Import, err)
@@ -114,21 +115,25 @@ func (is *ImportStatement) load() error {
 
 	dec := yaml.NewYAMLToJSONDecoder(fin)
 	for {
-		var doc []BotOrImport
-		if err := dec.Decode(&doc); err != nil {
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
 			if errors.Is(err, io.EOF) {
 				break
 			}
 			return fmt.Errorf("%w: can't parse %s: %w", ErrInvalidImportStatement, is.Import, err)
 		}
 
+		var doc []BotOrImport
+		if err := decodeRawYAML(raw, strict, &doc); err != nil {
+			return fmt.Errorf("%w: can't parse %s: %w", ErrInvalidImportStatement, is.Import, err)
+		}
 		imported = append(imported, doc...)
 	}
 
 	var errs []error
 
 	for _, b := range imported {
-		if err := b.Valid(); err != nil {
+		if err := b.valid(strict); err != nil {
 			errs = append(errs, err)
 		}
 
@@ -151,5 +156,5 @@ func (is *ImportStatement) load() error {
 }
 
 func (is *ImportStatement) Valid() error {
-	return is.load()
+	return is.load(true)
 }

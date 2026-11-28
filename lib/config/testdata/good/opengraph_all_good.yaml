@@ -7,7 +7,7 @@ openGraph:
   enabled: true
   considerHost: false
   ttl: 1h
-  default:
+  override:
     "og:title": "Xe's magic land of fun"
     "og:description": "We're no strangers to love, you know the rules and so do I"
 
