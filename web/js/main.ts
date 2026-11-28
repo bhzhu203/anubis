@@ -117,7 +117,7 @@ const getRedirectUrl = (): string | null => {
     }
   }
 
-  if (publicUrl && window.location.href.startsWith(publicUrl)) {
+  if (publicUrl && redir && window.location.href.startsWith(publicUrl)) {
     return redir;
   }
   return window.location.href;

@@ -176,6 +176,35 @@ func TestRenderIndexRedirect(t *testing.T) {
 	}
 }
 
+func TestConstructRedirectURLPreservesQuery(t *testing.T) {
+	s := &Server{
+		opts: Options{
+			PublicUrl: "https://anubis.example.com",
+		},
+	}
+
+	uri := "/product?utm_source=newsletter&utm_campaign=spring%26sale+test"
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-Host", "example.com")
+	req.Header.Set("X-Forwarded-Uri", uri)
+
+	redirectURL, err := s.constructRedirectURL(req)
+	if err != nil {
+		t.Fatalf("constructRedirectURL() failed: %v", err)
+	}
+
+	parsedURL, err := url.Parse(redirectURL)
+	if err != nil {
+		t.Fatalf("can't parse redirect URL %q: %v", redirectURL, err)
+	}
+
+	want := "https://example.com" + uri
+	if got := parsedURL.Query().Get("redir"); got != want {
+		t.Errorf("redir = %q, wanted %q", got, want)
+	}
+}
+
 func TestRenderIndexUnauthorized(t *testing.T) {
 	s := &Server{
 		opts: Options{
