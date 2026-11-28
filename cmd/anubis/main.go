@@ -385,9 +385,11 @@ func main() {
 	platformStartup()
 
 	flagenv.Parse()
-	// Register the short alias after flagenv.Parse so it is not bound to the
-	// one-letter T environment variable; *checkConfig keeps env-provided values.
+	// Register the short aliases after flagenv.Parse so they are not bound to
+	// one-letter environment variables; passing the current values keeps
+	// env-provided values intact.
 	flag.BoolVar(checkConfig, "t", *checkConfig, "shorthand for --check-config")
+	flag.StringVar(policyFname, "c", *policyFname, "shorthand for --policy-fname")
 	flag.Parse()
 
 	// Must be set before any concurrent UUID call.
