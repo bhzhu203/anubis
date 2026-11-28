@@ -97,6 +97,12 @@ func TestPassChallengeConfigValid(t *testing.T) {
 			}},
 		},
 		{
+			name: "mismatch accept if not harder",
+			cfg: &PassChallengeConfig{Mismatch: &ChallengeMismatchConfig{
+				AcceptIfNotHarder: ptr(true),
+			}},
+		},
+		{
 			name: "invalid mismatch action",
 			cfg: &PassChallengeConfig{Mismatch: &ChallengeMismatchConfig{
 				Action: ChallengeMismatchAction("wat"),
@@ -134,9 +140,19 @@ func TestPassChallengeConfigDefaults(t *testing.T) {
 	if got := mismatch.GetAction(); got != ChallengeMismatchActionDeny {
 		t.Fatalf("wanted deny, got %q", got)
 	}
+	if mismatch.GetAcceptIfNotHarder() {
+		t.Fatal("nil mismatch: acceptIfNotHarder should default to false")
+	}
 	mismatch = &ChallengeMismatchConfig{Action: ChallengeMismatchActionRechallenge}
 	if got := mismatch.GetAction(); got != ChallengeMismatchActionRechallenge {
 		t.Fatalf("wanted rechallenge, got %q", got)
+	}
+	if mismatch.GetAcceptIfNotHarder() {
+		t.Fatal("unset acceptIfNotHarder should default to false")
+	}
+	mismatch.AcceptIfNotHarder = ptr(true)
+	if !mismatch.GetAcceptIfNotHarder() {
+		t.Fatal("wanted acceptIfNotHarder true")
 	}
 
 	cfg = &PassChallengeConfig{InvalidChallengeStatus: 302}

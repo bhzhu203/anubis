@@ -655,6 +655,19 @@ func challengeRuleMismatch(cr policy.CheckResult, rule *policy.Bot, chall *chall
 	}
 }
 
+// mismatchNotHarder reports whether the current rule costs no more than the
+// rule the stored challenge was issued for. Only the stored challenge fields
+// are compared: same method, same extensions, and a difficulty no higher than
+// the one the client already solved.
+func mismatchNotHarder(cr policy.CheckResult, rule *policy.Bot, chall *challenge.Challenge) bool {
+	if cr.Rule != config.RuleChallenge || rule == nil || rule.Challenge == nil {
+		return false
+	}
+	return chall.Method == rule.Challenge.Algorithm &&
+		slices.Equal(chall.Extensions, rule.Challenge.Extensions) &&
+		rule.Challenge.Difficulty <= chall.Difficulty
+}
+
 // mismatchRechallengeTTL bounds how long a client is offered a replacement
 // challenge after its solved challenge no longer matches the current rule.
 const mismatchRechallengeTTL = 2 * time.Minute
@@ -771,7 +784,15 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 			"current_method", currentMethod,
 			"current_difficulty", currentDifficulty,
 		)
-		if s.shouldRechallengeMismatch(r, cr, redirURL) {
+		if s.policy.PassChallenge.GetMismatch().GetAcceptIfNotHarder() && mismatchNotHarder(cr, rule, chall) {
+			lg.InfoContext(r.Context(), "challenge mismatch accepted, current rule is not harder",
+				"challenge", chall.ID,
+				"reason", reason,
+				"action", "accept",
+				"stored_difficulty", storedDifficulty,
+				"current_difficulty", currentDifficulty,
+			)
+		} else if s.shouldRechallengeMismatch(r, cr, redirURL) {
 			lg.InfoContext(r.Context(), "challenge mismatch, offering a replacement challenge",
 				"challenge", chall.ID,
 				"reason", reason,
@@ -789,14 +810,15 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 			})
 			http.Redirect(w, r, challengePageURL(redir), http.StatusFound)
 			return
+		} else {
+			lg.InfoContext(r.Context(), "challenge mismatch, rejecting the submission",
+				"challenge", chall.ID,
+				"reason", reason,
+				"action", "deny",
+			)
+			s.respondWithStatus(w, r, localizer.T("challenge_rule_mismatch"), "", http.StatusForbidden)
+			return
 		}
-		lg.InfoContext(r.Context(), "challenge mismatch, rejecting the submission",
-			"challenge", chall.ID,
-			"reason", reason,
-			"action", "deny",
-		)
-		s.respondWithStatus(w, r, localizer.T("challenge_rule_mismatch"), "", http.StatusForbidden)
-		return
 	}
 
 	rule = s.hydrateChallengeRule(rule, chall, lg)

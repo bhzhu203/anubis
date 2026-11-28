@@ -75,6 +75,10 @@ const (
 // ChallengeMismatchConfig controls how policy mismatches are handled.
 type ChallengeMismatchConfig struct {
 	Action ChallengeMismatchAction `json:"action,omitempty" yaml:"action,omitempty"`
+	// AcceptIfNotHarder accepts a solved challenge when the current rule uses
+	// the same method and extensions with a difficulty no higher than the one
+	// the challenge was issued for.
+	AcceptIfNotHarder *bool `json:"acceptIfNotHarder,omitempty" yaml:"acceptIfNotHarder,omitempty"`
 }
 
 type ChallengeBindingConfig struct {
@@ -199,6 +203,13 @@ func (c *ChallengeMismatchConfig) GetAction() ChallengeMismatchAction {
 		return ChallengeMismatchActionDeny
 	}
 	return c.Action
+}
+
+func (c *ChallengeMismatchConfig) GetAcceptIfNotHarder() bool {
+	if c == nil || c.AcceptIfNotHarder == nil {
+		return false
+	}
+	return *c.AcceptIfNotHarder
 }
 
 // GetRuleScopedCookies reports whether auth cookies are scoped per policy
