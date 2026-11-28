@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -108,6 +111,48 @@ func TestMakeReverseProxy(t *testing.T) {
 				if gotVal := got.hdr.Get(k); gotVal != want {
 					t.Errorf("upstream header %q: got %q, want %q", k, gotVal, want)
 				}
+			}
+		})
+	}
+}
+
+func TestCheckConfiguration(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		content string // empty means use the built-in policy
+		wantErr bool
+	}{
+		{name: "built-in policy"},
+		{
+			name: "unknown field is rejected",
+			content: `bots:
+  - name: typo
+    action: ALLOW
+    usr_agent_regex: Mozilla
+`,
+			wantErr: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			oldPolicyFname := *policyFname
+			t.Cleanup(func() { *policyFname = oldPolicyFname })
+
+			if tt.content == "" {
+				*policyFname = ""
+			} else {
+				fname := filepath.Join(t.TempDir(), "policy.yaml")
+				if err := os.WriteFile(fname, []byte(tt.content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				*policyFname = fname
+			}
+
+			err := checkConfiguration(context.Background())
+			if tt.wantErr && err == nil {
+				t.Fatal("wanted an error, got nil")
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
 			}
 		})
 	}

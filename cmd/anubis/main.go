@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha512"
 	"crypto/tls"
 	"embed"
 	"encoding/hex"
@@ -76,6 +77,7 @@ var (
 	targetInsecureSkipVerify = flag.Bool("target-insecure-skip-verify", false, "if true, skips TLS validation for the backend")
 	targetDisableKeepAlive   = flag.Bool("target-disable-keepalive", false, "if true, disables HTTP keep-alive for the backend")
 	healthcheck              = flag.Bool("healthcheck", false, "run a health check against Anubis")
+	checkConfig              = flag.Bool("check-config", false, "validate the policy file (--policy-fname) and configuration, then exit without starting the server")
 	useRemoteAddress         = flag.Bool("use-remote-address", false, "read the client's IP address from the network request, useful for debugging and running Anubis on bare metal")
 	debugBenchmarkJS         = flag.Bool("debug-benchmark-js", false, "respond to every request with a challenge for benchmarking hashrate")
 	ogPassthrough            = flag.Bool("og-passthrough", false, "enable Open Graph tag passthrough")
@@ -232,10 +234,160 @@ func (t automaticSNITransport) RoundTrip(r *http.Request) (*http.Response, error
 	return transport.RoundTrip(r)
 }
 
+// checkSigningKey resolves and validates the JWT signing key from flags the
+// same way run does, but without emitting the random-key warning.
+func checkSigningKey() (ed25519.PrivateKey, error) {
+	switch {
+	case *hs512Secret != "" && (*ed25519PrivateKeyHex != "" || *ed25519PrivateKeyHexFile != ""):
+		return nil, errors.New("do not specify both HS512 and ED25519 secrets")
+	case *hs512Secret != "":
+		if len(*hs512Secret) < sha512.Size {
+			return nil, fmt.Errorf("HS512 secret must be at least %d bytes long, got %d", sha512.Size, len(*hs512Secret))
+		}
+		return ed25519.PrivateKey(*hs512Secret), nil
+	case *ed25519PrivateKeyHex != "" && *ed25519PrivateKeyHexFile != "":
+		return nil, errors.New("do not specify both ED25519_PRIVATE_KEY_HEX and ED25519_PRIVATE_KEY_HEX_FILE")
+	case *ed25519PrivateKeyHex != "":
+		key, err := keyFromHex(*ed25519PrivateKeyHex)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse and validate ED25519_PRIVATE_KEY_HEX: %w", err)
+		}
+		return key, nil
+	case *ed25519PrivateKeyHexFile != "":
+		hexFile, err := os.ReadFile(*ed25519PrivateKeyHexFile)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read ED25519_PRIVATE_KEY_HEX_FILE %s: %w", *ed25519PrivateKeyHexFile, err)
+		}
+
+		key, err := keyFromHex(string(bytes.TrimSpace(hexFile)))
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse and validate content of ED25519_PRIVATE_KEY_HEX_FILE: %w", err)
+		}
+		return key, nil
+	default:
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, fmt.Errorf("failed to generate ed25519 key: %w", err)
+		}
+		return priv, nil
+	}
+}
+
+// checkConfiguration runs the configuration validation that happens before run
+// opens any listeners. The policy file is selected with --policy-fname.
+func checkConfiguration(ctx context.Context) error {
+	lg := internal.InitSlog(*slogLevel, os.Stderr)
+
+	if strings.TrimSpace(*target) != "" {
+		if _, err := makeReverseProxy(*target, *targetSNI, *targetHost, *targetInsecureSkipVerify, *targetDisableKeepAlive); err != nil {
+			return fmt.Errorf("can't make reverse proxy: %w", err)
+		}
+	}
+
+	if *cookieDomain != "" && *cookieDynamicDomain {
+		return errors.New("you can't set COOKIE_DOMAIN and COOKIE_DYNAMIC_DOMAIN at the same time")
+	}
+
+	lg.InfoContext(ctx, "loading policy file", "fname", *policyFname)
+	policy, err := libanubis.LoadPoliciesOrDefault(ctx, *policyFname, *challengeDifficulty, *slogLevel, strings.TrimSpace(*target) == "")
+	if err != nil {
+		return fmt.Errorf("can't parse policy file: %w", err)
+	}
+	lg = policy.Logger
+
+	if *metricsBind != "" || policy.Metrics != nil {
+		metricsCfg := policy.Metrics
+		if metricsCfg == nil {
+			metricsCfg = &config.Metrics{
+				Bind:       *metricsBind,
+				Network:    *metricsBindNetwork,
+				SocketMode: *socketMode,
+			}
+		}
+
+		if *metricsTelemetry && metricsCfg.Telemetry == nil {
+			metricsCfg.Telemetry = &config.Telemetry{Enabled: true}
+		}
+
+		if err := metricsCfg.Valid(); err != nil {
+			return fmt.Errorf("can't validate metrics config: %w", err)
+		}
+	}
+
+	if *basePrefix != "" && !strings.HasPrefix(*basePrefix, "/") {
+		return fmt.Errorf("[misconfiguration] base-prefix must start with a slash, eg: /%s", *basePrefix)
+	} else if strings.HasSuffix(*basePrefix, "/") {
+		return errors.New("[misconfiguration] base-prefix must not end with a slash")
+	}
+	if *stripBasePrefix && *basePrefix == "" {
+		return errors.New("[misconfiguration] strip-base-prefix is set to true, but base-prefix is not set, this may result in unexpected behavior")
+	}
+
+	ed25519Priv, err := checkSigningKey()
+	if err != nil {
+		return err
+	}
+
+	var redirectDomainsList []string
+	if *redirectDomains != "" {
+		for domain := range strings.SplitSeq(*redirectDomains, ",") {
+			if _, err := url.Parse(domain); err != nil {
+				return fmt.Errorf("cannot parse redirect-domain %q: %w", domain, err)
+			}
+			redirectDomainsList = append(redirectDomainsList, strings.TrimSpace(domain))
+		}
+	}
+
+	// If OpenGraph configuration values are not set in the config file, use the
+	// values from flags / envvars.
+	if !policy.OpenGraph.Enabled {
+		policy.OpenGraph.Enabled = *ogPassthrough
+		policy.OpenGraph.ConsiderHost = *ogCacheConsiderHost
+		policy.OpenGraph.TimeToLive = *ogTimeToLive
+		policy.OpenGraph.Override = map[string]string{}
+	}
+
+	if _, err := libanubis.New(libanubis.Options{
+		BasePrefix:                *basePrefix,
+		StripBasePrefix:           *stripBasePrefix,
+		Policy:                    policy,
+		TargetHost:                *targetHost,
+		TargetSNI:                 *targetSNI,
+		TargetInsecureSkipVerify:  *targetInsecureSkipVerify,
+		ServeRobotsTXT:            *robotsTxt,
+		ED25519PrivateKey:         ed25519Priv,
+		HS512Secret:               []byte(*hs512Secret),
+		CookieDomain:              *cookieDomain,
+		CookieDynamicDomain:       *cookieDynamicDomain,
+		CookieExpiration:          *cookieExpiration,
+		CookiePartitioned:         *cookiePartitioned,
+		DynamicCookieSuffix:       *dynamicCookieSuffix,
+		RedirectDomains:           redirectDomainsList,
+		Target:                    *target,
+		WebmasterEmail:            *webmasterEmail,
+		OpenGraph:                 policy.OpenGraph,
+		CookieSecure:              *cookieSecure,
+		CookieHttpOnly:            *cookieHttpOnly,
+		CookieSameSite:            parseSameSite(*cookieSameSite),
+		PublicUrl:                 *publicUrl,
+		JWTRestrictionHeader:      *jwtRestrictionHeader,
+		Logger:                    lg.With("subsystem", "anubis"),
+		DifficultyInJWT:           *difficultyInJWT,
+		PreserveRefererQueryParam: *preserveRefererQueryParam,
+	}); err != nil {
+		return fmt.Errorf("can't construct libanubis.Server: %w", err)
+	}
+
+	return nil
+}
+
 func main() {
 	platformStartup()
 
 	flagenv.Parse()
+	// Register the short alias after flagenv.Parse so it is not bound to the
+	// one-letter T environment variable; *checkConfig keeps env-provided values.
+	flag.BoolVar(checkConfig, "t", *checkConfig, "shorthand for --check-config")
 	flag.Parse()
 
 	// Must be set before any concurrent UUID call.
@@ -266,6 +418,14 @@ func main() {
 			log.Fatal(err)
 		}
 		fmt.Printf("Extracted embedded static files to %s\n", *extractResources)
+		return
+	}
+
+	if *checkConfig {
+		if err := checkConfiguration(context.Background()); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("Anubis configuration is valid")
 		return
 	}
 
