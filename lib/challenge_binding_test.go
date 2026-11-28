@@ -82,8 +82,24 @@ func TestChallengeCannotTransferToAnotherRule(t *testing.T) {
 			if err := j.Set(req.Context(), "challenge:"+issued.ID, *issued, time.Minute); err != nil {
 				t.Fatal(err)
 			}
-		} else if rec.Code != http.StatusForbidden || authCookie(srv, rec.Result()) != nil {
-			t.Fatalf("rule transfer accepted: %d", rec.Code)
+			continue
+		}
+
+		// The client cannot steer a challenge issued for /old to another rule:
+		// the stored target wins, so redemption redirects to /old and any minted
+		// credential is scoped to the /old rule.
+		if rec.Code != http.StatusFound {
+			t.Fatalf("rule transfer rejected with %d, wanted a redirect to the stored target", rec.Code)
+		}
+		if got := rec.Header().Get("Location"); got != "/old" {
+			t.Fatalf("rule transfer redirected to %q, wanted the stored target %q", got, "/old")
+		}
+		ckie := authCookie(srv, rec.Result())
+		if ckie == nil {
+			t.Fatal("expected a credential scoped to the stored target")
+		}
+		if got, want := authClaims(t, srv, ckie)["policyRule"], rule.Hash(); got != want {
+			t.Fatalf("credential policyRule = %v, wanted the /old rule %q", got, want)
 		}
 	}
 }

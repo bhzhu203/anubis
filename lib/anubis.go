@@ -179,6 +179,30 @@ func (s *Server) shouldRetryMissingTestCookie(r *http.Request) bool {
 	return s.store.Set(r.Context(), key, []byte("1"), 30*time.Minute) == nil
 }
 
+// maxStoredRedirect bounds the redirect target saved with a challenge. bbolt
+// inlines values up to 1 KiB, so staying well below that keeps most challenge
+// records inline.
+const maxStoredRedirect = 512
+
+// challengeRedirectTarget returns the redirect target for a challenge issuance
+// request and where it came from. A client-supplied redir wins because
+// subrequest-mode challenge pages carry the original URL there; embedded
+// challenges are served at the original URL, so the request URI is the target.
+func (s *Server) challengeRedirectTarget(r *http.Request) (string, string) {
+	redir := r.FormValue("redir")
+	source := "client"
+	if redir == "" {
+		redir = r.URL.RequestURI()
+		source = "request_uri"
+	}
+
+	if _, err := s.validateRedirect(redir); err != nil {
+		return "", ""
+	}
+
+	return redir, source
+}
+
 func (s *Server) issueChallenge(ctx context.Context, r *http.Request, lg *slog.Logger, cr policy.CheckResult, rule *policy.Bot) (*challenge.Challenge, error) {
 	if cr.Rule != config.RuleChallenge {
 		slog.ErrorContext(ctx, "this should be impossible, asked to issue a challenge but the rule is not a challenge rule", "cr", cr, "rule", rule)
@@ -203,6 +227,21 @@ func (s *Server) issueChallenge(ctx context.Context, r *http.Request, lg *slog.L
 		return nil, err
 	}
 
+	redir, redirSource := s.challengeRedirectTarget(r)
+	storedRedir := ""
+	if len(redir) <= maxStoredRedirect {
+		storedRedir = redir
+	}
+	if redir != "" {
+		lg.DebugContext(ctx, "challenge redirect target",
+			"challenge", idStr,
+			"redir_source", redirSource,
+			"redir_len", len(redir),
+			"has_query", strings.Contains(redir, "?"),
+			"stored", storedRedir != "",
+		)
+	}
+
 	chall := challenge.Challenge{
 		ID:             idStr,
 		Method:         rule.Challenge.Algorithm,
@@ -210,6 +249,7 @@ func (s *Server) issueChallenge(ctx context.Context, r *http.Request, lg *slog.L
 		IssuedAt:       time.Now(),
 		Difficulty:     rule.Challenge.Difficulty,
 		PolicyRuleHash: rule.Hash(),
+		RedirectURL:    storedRedir,
 		Extensions:     slices.Clone(rule.Challenge.Extensions),
 		Metadata: map[string]string{
 			"User-Agent": r.Header.Get("User-Agent"),
@@ -758,6 +798,43 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Prefer the target stored when the challenge was issued. Clients can lose
+	// or truncate redir (stale cached JS, hand-built requests), which used to
+	// send visitors to the wrong page and could even fail the policy check.
+	redirSource := "client"
+	if chall.RedirectURL != "" && chall.RedirectURL != redir {
+		storedURL, storedErr := s.validateRedirect(chall.RedirectURL)
+		if storedErr == nil {
+			lg.InfoContext(r.Context(), "using the redirect target stored with the challenge",
+				"challenge", chall.ID,
+				"client_redir_len", len(redir),
+				"client_has_query", strings.Contains(redir, "?"),
+				"stored_redir_len", len(chall.RedirectURL),
+				"stored_has_query", strings.Contains(chall.RedirectURL, "?"),
+			)
+
+			redir, redirURL = chall.RedirectURL, storedURL
+			redirSource = "stored"
+
+			// Re-evaluate the policy against the stored target so the pass
+			// matches the rule the challenge was issued for.
+			r.URL = redirURL
+			cr, rule, err = s.check(r, lg)
+			if err != nil {
+				lg.ErrorContext(r.Context(), "check failed for the stored redirect target", "err", err)
+				if errors.Is(err, policy.ErrInvalidRequestPath) {
+					s.respondWithStatus(w, r, localizer.T("invalid_redirect"), "", http.StatusBadRequest)
+					return
+				}
+				s.respondWithError(w, r, fmt.Sprintf("%s \"passChallenge\"", localizer.T("internal_server_error")), makeCode(err))
+				return
+			}
+			lg = lg.With("stored_check_result", cr)
+		} else {
+			lg.DebugContext(r.Context(), "stored redirect target is not usable", "challenge", chall.ID, "err", storedErr)
+		}
+	}
+
 	if chall.Spent {
 		s.opts.Telemetry.RecordDoubleSpend(r, chall.ID)
 		lg.ErrorContext(r.Context(), "double spend prevented", "reason", "double_spend")
@@ -998,6 +1075,11 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 	}
 	s.opts.Telemetry.RecordPassed(r, rule.Challenge.Algorithm, time.Since(chall.IssuedAt))
 	lg.DebugContext(r.Context(), "challenge passed, redirecting to app")
+	lg.DebugContext(r.Context(), "challenge redirect target resolved",
+		"redir_source", redirSource,
+		"redir_len", len(redir),
+		"has_query", strings.Contains(redir, "?"),
+	)
 	http.Redirect(w, r, s.withRefererAttributionQuery(redir, chall.Metadata["Referer"], r.Host), http.StatusFound)
 }
 
