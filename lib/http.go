@@ -109,11 +109,13 @@ func (s *Server) rejectRedirect(w http.ResponseWriter, r *http.Request, err erro
 }
 
 type CookieOpts struct {
-	Value  string
-	Host   string
-	Path   string
-	Name   string
-	Expiry time.Duration
+	Value    string
+	Host     string
+	Path     string
+	Name     string
+	Expiry   time.Duration
+	HttpOnly *bool
+	SameSite *http.SameSite
 }
 
 func (s *Server) cookieName(base string) string {
@@ -187,9 +189,16 @@ func (s *Server) setCookieWithName(w http.ResponseWriter, name string, cookieOpt
 	var domain = s.opts.CookieDomain
 	var path = "/"
 	var sameSite = s.opts.CookieSameSite
+	var httpOnly = s.opts.CookieHttpOnly
 
 	if cookieOpts.Path != "" {
 		path = cookieOpts.Path
+	}
+	if cookieOpts.HttpOnly != nil {
+		httpOnly = *cookieOpts.HttpOnly
+	}
+	if cookieOpts.SameSite != nil {
+		sameSite = *cookieOpts.SameSite
 	}
 	if s.opts.CookieDynamicDomain && domainMatchRegexp.MatchString(cookieOpts.Host) {
 		if etld, err := publicsuffix.EffectiveTLDPlusOne(cookieOpts.Host); err == nil {
@@ -201,7 +210,7 @@ func (s *Server) setCookieWithName(w http.ResponseWriter, name string, cookieOpt
 		cookieOpts.Expiry = s.opts.CookieExpiration
 	}
 
-	if s.opts.CookieSameSite == http.SameSiteNoneMode && !s.opts.CookieSecure {
+	if sameSite == http.SameSiteNoneMode && !s.opts.CookieSecure {
 		sameSite = http.SameSiteLaxMode
 	}
 
@@ -211,7 +220,7 @@ func (s *Server) setCookieWithName(w http.ResponseWriter, name string, cookieOpt
 		Expires:     time.Now().Add(cookieOpts.Expiry),
 		SameSite:    sameSite,
 		Domain:      domain,
-		HttpOnly:    s.opts.CookieHttpOnly,
+		HttpOnly:    httpOnly,
 		Secure:      s.opts.CookieSecure,
 		Partitioned: s.opts.CookiePartitioned,
 		Path:        path,

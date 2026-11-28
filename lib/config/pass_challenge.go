@@ -14,6 +14,7 @@ var (
 	ErrInvalidChallengeBindingIPv6Prefix = errors.New("config.PassChallenge.Binding: ipv6Prefix must be between 0 and 128")
 	ErrInvalidChallengeBindingNoChecks   = errors.New("config.PassChallenge.Binding: at least one of checkUserAgent or checkIP must be enabled")
 	ErrInvalidChallengeBindingConfig     = errors.New("config.PassChallenge.Binding: invalid binding configuration")
+	ErrInvalidChallengeMismatchAction    = errors.New("config.PassChallenge.Mismatch: invalid action")
 )
 
 type InvalidChallengeStatus int
@@ -53,9 +54,27 @@ const (
 )
 
 type PassChallengeConfig struct {
-	InvalidChallengeStatus InvalidChallengeStatus  `json:"invalidChallengeStatus,omitempty" yaml:"invalidChallengeStatus,omitempty"`
-	Binding                *ChallengeBindingConfig `json:"binding,omitempty" yaml:"binding,omitempty"`
-	RuleScopedCookies      *bool                   `json:"ruleScopedCookies,omitempty" yaml:"ruleScopedCookies,omitempty"`
+	InvalidChallengeStatus InvalidChallengeStatus   `json:"invalidChallengeStatus,omitempty" yaml:"invalidChallengeStatus,omitempty"`
+	Binding                *ChallengeBindingConfig  `json:"binding,omitempty" yaml:"binding,omitempty"`
+	Mismatch               *ChallengeMismatchConfig `json:"mismatch,omitempty" yaml:"mismatch,omitempty"`
+	RuleScopedCookies      *bool                    `json:"ruleScopedCookies,omitempty" yaml:"ruleScopedCookies,omitempty"`
+}
+
+// ChallengeMismatchAction controls what happens when a submitted challenge no
+// longer matches the policy rule that the request evaluates to.
+type ChallengeMismatchAction string
+
+const (
+	// ChallengeMismatchActionDeny rejects the challenge with an error page.
+	ChallengeMismatchActionDeny ChallengeMismatchAction = "deny"
+	// ChallengeMismatchActionRechallenge sends the client through one fresh
+	// challenge under the current rule before rejecting it.
+	ChallengeMismatchActionRechallenge ChallengeMismatchAction = "rechallenge"
+)
+
+// ChallengeMismatchConfig controls how policy mismatches are handled.
+type ChallengeMismatchConfig struct {
+	Action ChallengeMismatchAction `json:"action,omitempty" yaml:"action,omitempty"`
 }
 
 type ChallengeBindingConfig struct {
@@ -84,11 +103,30 @@ func (c *PassChallengeConfig) Valid() error {
 		}
 	}
 
+	if c.Mismatch != nil {
+		if err := c.Mismatch.Valid(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
 	if len(errs) != 0 {
 		return errors.Join(ErrInvalidPassChallengeConfig, errors.Join(errs...))
 	}
 
 	return nil
+}
+
+func (c *ChallengeMismatchConfig) Valid() error {
+	if c == nil {
+		return nil
+	}
+
+	switch c.Action {
+	case "", ChallengeMismatchActionDeny, ChallengeMismatchActionRechallenge:
+		return nil
+	default:
+		return fmt.Errorf("%w: %q", ErrInvalidChallengeMismatchAction, c.Action)
+	}
 }
 
 func (c *ChallengeBindingConfig) Valid() error {
@@ -147,6 +185,20 @@ func (c *PassChallengeConfig) GetBinding() *ChallengeBindingConfig {
 		return nil
 	}
 	return c.Binding
+}
+
+func (c *PassChallengeConfig) GetMismatch() *ChallengeMismatchConfig {
+	if c == nil {
+		return nil
+	}
+	return c.Mismatch
+}
+
+func (c *ChallengeMismatchConfig) GetAction() ChallengeMismatchAction {
+	if c == nil || c.Action == "" {
+		return ChallengeMismatchActionDeny
+	}
+	return c.Action
 }
 
 // GetRuleScopedCookies reports whether auth cookies are scoped per policy

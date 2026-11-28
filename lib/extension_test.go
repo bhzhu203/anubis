@@ -90,8 +90,13 @@ func readChallengePageBody(t *testing.T, resp *http.Response) string {
 
 func authCookie(srv *Server, resp *http.Response) *http.Cookie {
 	legacy := srv.cookieName(anubis.CookieName)
+	notAuth := map[string]bool{
+		srv.cookieName(anubis.TestCookieName):            true,
+		srv.cookieName(anubis.OriginalRefererCookieName): true,
+		srv.cookieName(anubis.RuleRetryCookieName):       true,
+	}
 	for _, ckie := range resp.Cookies() {
-		if ckie.Value == "" {
+		if ckie.Value == "" || notAuth[ckie.Name] {
 			continue
 		}
 		if ckie.Name == legacy || strings.HasPrefix(ckie.Name, legacy+"-") {

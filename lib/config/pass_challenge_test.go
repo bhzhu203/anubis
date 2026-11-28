@@ -80,6 +80,29 @@ func TestPassChallengeConfigValid(t *testing.T) {
 				CheckUserAgent: ptr(false),
 			}},
 		},
+		{
+			name: "mismatch default",
+			cfg:  &PassChallengeConfig{Mismatch: &ChallengeMismatchConfig{}},
+		},
+		{
+			name: "mismatch deny",
+			cfg: &PassChallengeConfig{Mismatch: &ChallengeMismatchConfig{
+				Action: ChallengeMismatchActionDeny,
+			}},
+		},
+		{
+			name: "mismatch rechallenge",
+			cfg: &PassChallengeConfig{Mismatch: &ChallengeMismatchConfig{
+				Action: ChallengeMismatchActionRechallenge,
+			}},
+		},
+		{
+			name: "invalid mismatch action",
+			cfg: &PassChallengeConfig{Mismatch: &ChallengeMismatchConfig{
+				Action: ChallengeMismatchAction("wat"),
+			}},
+			err: ErrInvalidChallengeMismatchAction,
+		},
 	}
 
 	for _, tt := range tests {
@@ -102,6 +125,18 @@ func TestPassChallengeConfigDefaults(t *testing.T) {
 	}
 	if cfg.GetRuleScopedCookies() {
 		t.Fatal("nil config: rule scoped cookies should default to false")
+	}
+	if got := cfg.GetMismatch(); got != nil {
+		t.Fatalf("nil mismatch: wanted nil, got %#v", got)
+	}
+
+	var mismatch *ChallengeMismatchConfig
+	if got := mismatch.GetAction(); got != ChallengeMismatchActionDeny {
+		t.Fatalf("wanted deny, got %q", got)
+	}
+	mismatch = &ChallengeMismatchConfig{Action: ChallengeMismatchActionRechallenge}
+	if got := mismatch.GetAction(); got != ChallengeMismatchActionRechallenge {
+		t.Fatalf("wanted rechallenge, got %q", got)
 	}
 
 	cfg = &PassChallengeConfig{InvalidChallengeStatus: 302}

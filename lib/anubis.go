@@ -655,6 +655,25 @@ func challengeRuleMismatch(cr policy.CheckResult, rule *policy.Bot, chall *chall
 	}
 }
 
+// mismatchRechallengeTTL bounds how long a client is offered a replacement
+// challenge after its solved challenge no longer matches the current rule.
+const mismatchRechallengeTTL = 2 * time.Minute
+
+// shouldRechallengeMismatch reports whether the client should be sent through
+// one fresh challenge under the current rule instead of an error page. Only
+// challenge rules are retried, and the retry cookie bounds the loop to one
+// replacement challenge per client.
+func (s *Server) shouldRechallengeMismatch(r *http.Request, cr policy.CheckResult, redirURL *url.URL) bool {
+	if s.policy.PassChallenge.GetMismatch().GetAction() != config.ChallengeMismatchActionRechallenge {
+		return false
+	}
+	if cr.Rule != config.RuleChallenge || s.isChallengeEndpoint(redirURL) {
+		return false
+	}
+	_, err := s.getCookie(r, anubis.RuleRetryCookieName)
+	return errors.Is(err, http.ErrNoCookie)
+}
+
 func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 	if !prepareChallengeForm(w, r) {
 		return
@@ -751,6 +770,30 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 			"current_rule_hash", currentRuleHash,
 			"current_method", currentMethod,
 			"current_difficulty", currentDifficulty,
+		)
+		if s.shouldRechallengeMismatch(r, cr, redirURL) {
+			lg.InfoContext(r.Context(), "challenge mismatch, offering a replacement challenge",
+				"challenge", chall.ID,
+				"reason", reason,
+				"action", "rechallenge",
+			)
+			httpOnly, sameSite := true, http.SameSiteLaxMode
+			s.SetCookie(w, CookieOpts{
+				Name:     anubis.RuleRetryCookieName,
+				Value:    "1",
+				Path:     cookiePath,
+				Host:     r.Host,
+				Expiry:   mismatchRechallengeTTL,
+				HttpOnly: &httpOnly,
+				SameSite: &sameSite,
+			})
+			http.Redirect(w, r, challengePageURL(redir), http.StatusFound)
+			return
+		}
+		lg.InfoContext(r.Context(), "challenge mismatch, rejecting the submission",
+			"challenge", chall.ID,
+			"reason", reason,
+			"action", "deny",
 		)
 		s.respondWithStatus(w, r, localizer.T("challenge_rule_mismatch"), "", http.StatusForbidden)
 		return
@@ -912,6 +955,10 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.setAuthCookie(w, rule, CookieOpts{Path: cookiePath, Host: r.Host, Value: tokenString, Expiry: authExpiration})
+
+	if _, err := s.getCookie(r, anubis.RuleRetryCookieName); err == nil {
+		s.ClearCookie(w, CookieOpts{Name: anubis.RuleRetryCookieName, Path: cookiePath, Host: r.Host})
+	}
 
 	if origReferer := chall.Metadata["Referer"]; origReferer != "" {
 		s.SetCookie(w, CookieOpts{

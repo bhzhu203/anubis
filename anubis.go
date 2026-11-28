@@ -40,6 +40,11 @@ var TestCookieName = "techaro.lol-anubis-cookie-verification"
 // https://github.com/TecharoHQ/anubis/issues/1596
 var OriginalRefererCookieName = "techaro.lol-anubis-original-referer"
 
+// RuleRetryCookieName is set when a solved challenge no longer matches the
+// current policy rule and the client is offered one replacement challenge. Its
+// presence on a second mismatch bounds the retry loop.
+var RuleRetryCookieName = "techaro.lol-anubis-rule-retry"
+
 // CookieDefaultExpirationTime is the amount of time before the cookie/JWT expires.
 const CookieDefaultExpirationTime = 7 * 24 * time.Hour
 
