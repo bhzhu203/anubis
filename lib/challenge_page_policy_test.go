@@ -1,15 +1,74 @@
 package lib
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/TecharoHQ/anubis/lib/geoip/geoiptest"
 )
+
+// TestCheckWarnsWhenOriginalURIHeaderIsMissing covers the fallback behavior: a
+// subrequest-mode check without X-Original-Uri or X-Forwarded-Uri evaluates the
+// Anubis endpoint instead of the protected request, so administrators get one
+// warning per server telling them to forward the header.
+func TestCheckWarnsWhenOriginalURIHeaderIsMissing(t *testing.T) {
+	newServer := func(t *testing.T) *Server {
+		t.Helper()
+		ctx := geoiptest.WithMockGeoIP(t)
+		pol, err := LoadPoliciesOrDefault(ctx, "./testdata/rule_change.yaml", 0, "info", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !pol.SubrequestMode {
+			t.Fatal("test policy must enable subrequest mode")
+		}
+		return spawnAnubis(t, Options{Policy: pol})
+	}
+
+	runCheck := func(t *testing.T, srv *Server, lg *slog.Logger, headers map[string]string) {
+		t.Helper()
+		for range 2 {
+			req := httptest.NewRequest(http.MethodGet, "/.within.website/x/cmd/anubis/api/check", nil)
+			req.Header.Set("X-Real-IP", "192.0.2.1")
+			for k, v := range headers {
+				req.Header.Set(k, v)
+			}
+			if _, _, err := srv.check(req, lg); err != nil {
+				t.Fatalf("check() error: %v", err)
+			}
+		}
+	}
+
+	t.Run("missing header warns once", func(t *testing.T) {
+		srv := newServer(t)
+		var buf bytes.Buffer
+		lg := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+		runCheck(t, srv, lg, nil)
+
+		if got := strings.Count(buf.String(), "original request URI was not forwarded"); got != 1 {
+			t.Errorf("warning logged %d times, wanted 1; log output:\n%s", got, buf.String())
+		}
+	})
+
+	t.Run("forwarded header is silent", func(t *testing.T) {
+		srv := newServer(t)
+		var buf bytes.Buffer
+		lg := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+		runCheck(t, srv, lg, map[string]string{"X-Forwarded-Uri": "/new"})
+
+		if strings.Contains(buf.String(), "original request URI was not forwarded") {
+			t.Errorf("warning logged despite X-Forwarded-Uri; log output:\n%s", buf.String())
+		}
+	})
+}
 
 // TestCheckUsesRedirTargetOnChallengePage guards against the subrequest auth
 // loop where the challenge page was evaluated under its own path rule instead

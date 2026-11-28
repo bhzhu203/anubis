@@ -118,6 +118,96 @@ func TestCELChecker_PathWithForwardedUri(t *testing.T) {
 	}
 }
 
+// TestCELChecker_QueryFromOriginalURI ensures query rules see the protected
+// request's query string. In subrequest auth mode the check request itself
+// carries no query, so rules could never match before.
+func TestCELChecker_QueryFromOriginalURI(t *testing.T) {
+	tests := []struct {
+		name           string
+		expression     string
+		urlPath        string
+		headers        map[string]string
+		subRequestMode bool
+		want           bool
+	}{
+		{
+			name:           "query from X-Original-Uri",
+			expression:     `query.exists(k, k == "utm_source")`,
+			urlPath:        "/.within.website/x/cmd/anubis/api/check",
+			headers:        map[string]string{"X-Original-Uri": "/product?utm_source=newsletter&utm_campaign=spring"},
+			subRequestMode: true,
+			want:           true,
+		},
+		{
+			name:           "query from X-Forwarded-Uri",
+			expression:     `query.exists(k, k == "utm_campaign")`,
+			urlPath:        "/.within.website/x/cmd/anubis/api/check",
+			headers:        map[string]string{"X-Forwarded-Uri": "/product?utm_source=newsletter&utm_campaign=spring"},
+			subRequestMode: true,
+			want:           true,
+		},
+		{
+			name:           "query and path from a raw challenge page target",
+			expression:     `path == "/product" && query.exists(k, k == "utm_campaign")`,
+			urlPath:        "/.within.website/?redir=/product?utm_source=newsletter&utm_campaign=spring",
+			subRequestMode: true,
+			want:           true,
+		},
+		{
+			name:           "header is ignored outside subrequest mode",
+			expression:     `query.exists(k, k == "utm_source")`,
+			urlPath:        "/product?utm_campaign=spring",
+			headers:        map[string]string{"X-Original-Uri": "/product?utm_source=newsletter"},
+			subRequestMode: false,
+			want:           false,
+		},
+		{
+			name:           "missing header falls back to the request query",
+			expression:     `query.exists(k, k == "utm_source")`,
+			urlPath:        "/product?utm_source=newsletter",
+			subRequestMode: true,
+			want:           true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cc, err := NewCELChecker(&config.ExpressionOrList{Expression: tt.expression}, newTestDNS(t), tt.subRequestMode)
+			if err != nil {
+				t.Fatalf("NewCELChecker() error: %v", err)
+			}
+
+			req, err := http.NewRequest(http.MethodGet, "http://example.com"+tt.urlPath, nil)
+			if err != nil {
+				t.Fatalf("http.NewRequest: %v", err)
+			}
+			for k, v := range tt.headers {
+				req.Header.Set(k, v)
+			}
+
+			got, err := cc.Check(req)
+			if err != nil {
+				t.Fatalf("Check() error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("Check() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCELMalformedOriginalURIQuery(t *testing.T) {
+	cc, err := NewCELChecker(&config.ExpressionOrList{Expression: `query.exists(k, k == "token")`}, newTestDNS(t), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := http.NewRequest("GET", "http://example.com/api/check", nil)
+	r.Header.Set("X-Original-Uri", "%invalid")
+	if got, err := cc.Check(r); got || err == nil {
+		t.Fatalf("malformed original URI match=%v err=%v", got, err)
+	}
+}
+
 func TestCELOriginalURIPathExcludesQuery(t *testing.T) {
 	for _, key := range []string{"X-Original-Uri", "X-Forwarded-Uri"} {
 		r, _ := http.NewRequest("GET", "http://example.com/api/check", nil)

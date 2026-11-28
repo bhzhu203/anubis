@@ -99,16 +99,17 @@ var (
 )
 
 type Server struct {
-	challengeLocks [256]sync.Mutex
-	next           http.Handler
-	store          store.Interface
-	mux            *http.ServeMux
-	policy         *policy.ParsedConfig
-	OGTags         *ogtags.OGTagCache
-	logger         *slog.Logger
-	opts           Options
-	ed25519Priv    ed25519.PrivateKey
-	hs512Secret    []byte
+	challengeLocks         [256]sync.Mutex
+	missingOriginalURIWarn sync.Once
+	next                   http.Handler
+	store                  store.Interface
+	mux                    *http.ServeMux
+	policy                 *policy.ParsedConfig
+	OGTags                 *ogtags.OGTagCache
+	logger                 *slog.Logger
+	opts                   Options
+	ed25519Priv            ed25519.PrivateKey
+	hs512Secret            []byte
 }
 
 func (s *Server) getRequestLogger(r *http.Request) (*slog.Logger, *http.Request) {
@@ -185,12 +186,24 @@ func (s *Server) shouldRetryMissingTestCookie(r *http.Request) bool {
 const maxStoredRedirect = 512
 
 // challengeRedirectTarget returns the redirect target for a challenge issuance
-// request and where it came from. A client-supplied redir wins because
-// subrequest-mode challenge pages carry the original URL there; embedded
-// challenges are served at the original URL, so the request URI is the target.
+// request and where it came from. Only the Anubis challenge page carries the
+// original URL in its redir parameter; embedded challenges are served at the
+// original URL, so the request URI is the target. This also keeps application
+// query parameters named redir from being mistaken for the challenge target.
 func (s *Server) challengeRedirectTarget(r *http.Request) (string, string) {
+	if r.URL == nil {
+		return "", ""
+	}
+
+	if !policy.IsChallengePagePath(r.URL.Path) {
+		return r.URL.RequestURI(), "request_uri"
+	}
+
 	redir := r.FormValue("redir")
 	source := "client"
+	if raw, ok := policy.RawRedirectTarget(r.URL); ok {
+		redir, source = raw, "client_raw"
+	}
 	if redir == "" {
 		redir = r.URL.RequestURI()
 		source = "request_uri"
@@ -204,6 +217,11 @@ func (s *Server) challengeRedirectTarget(r *http.Request) (string, string) {
 }
 
 func (s *Server) issueChallenge(ctx context.Context, r *http.Request, lg *slog.Logger, cr policy.CheckResult, rule *policy.Bot) (*challenge.Challenge, error) {
+	redir, redirSource := s.challengeRedirectTarget(r)
+	return s.issueChallengeWithRedirect(ctx, r, lg, cr, rule, redir, redirSource)
+}
+
+func (s *Server) issueChallengeWithRedirect(ctx context.Context, r *http.Request, lg *slog.Logger, cr policy.CheckResult, rule *policy.Bot, redir, redirSource string) (*challenge.Challenge, error) {
 	if cr.Rule != config.RuleChallenge {
 		slog.ErrorContext(ctx, "this should be impossible, asked to issue a challenge but the rule is not a challenge rule", "cr", cr, "rule", rule)
 		//return nil, errors.New("[unexpected] this codepath should be impossible, asked to issue a challenge for a non-challenge rule")
@@ -227,9 +245,11 @@ func (s *Server) issueChallenge(ctx context.Context, r *http.Request, lg *slog.L
 		return nil, err
 	}
 
-	redir, redirSource := s.challengeRedirectTarget(r)
+	if _, err := s.validateRedirect(redir); err != nil {
+		redir, redirSource = "", ""
+	}
 	storedRedir := ""
-	if len(redir) <= maxStoredRedirect {
+	if redir != "" && len(redir) <= maxStoredRedirect {
 		storedRedir = redir
 	}
 	if redir != "" {
@@ -623,7 +643,7 @@ func (s *Server) MakeChallenge(w http.ResponseWriter, r *http.Request) {
 	}
 	lg = lg.With("check_result", cr)
 
-	chall, err := s.issueChallenge(r.Context(), r, lg, cr, rule)
+	chall, err := s.issueChallengeWithRedirect(r.Context(), r, lg, cr, rule, redir, "client")
 	if err != nil {
 		lg.ErrorContext(r.Context(), "failed to fetch or issue challenge", "err", err)
 		s.logServerError(r, http.StatusInternalServerError, fmt.Sprintf("%s \"makeChallenge\"", localizer.T("internal_server_error")), "", err)
@@ -1244,6 +1264,15 @@ func (s *Server) check(r *http.Request, lg *slog.Logger) (policy.CheckResult, *p
 	addr := net.ParseIP(host)
 	if addr == nil {
 		return decaymap.Zilch[policy.CheckResult](), nil, fmt.Errorf("[misconfiguration] %q is not an IP address", host)
+	}
+
+	if s.policy.SubrequestMode && r.URL != nil {
+		checkPath := strings.TrimSuffix(anubis.BasePrefix, "/") + anubis.APIPrefix + "check"
+		if r.URL.Path == checkPath && r.Header.Get("X-Original-Uri") == "" && r.Header.Get("X-Forwarded-Uri") == "" {
+			s.missingOriginalURIWarn.Do(func() {
+				lg.WarnContext(r.Context(), "subrequest mode is enabled but the original request URI was not forwarded; query and path rules fall back to the Anubis check endpoint", "missing_header", "X-Original-Uri", "fallback", true, "hint", "proxy_set_header X-Original-URI $request_uri")
+			})
+		}
 	}
 
 	weight := 0

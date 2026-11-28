@@ -126,11 +126,7 @@ func (pc *PathChecker) Check(r *http.Request) (bool, error) {
 	}
 
 	if pc.subRequestMode {
-		originalUrl := r.Header.Get("X-Original-Uri")
-		if originalUrl == "" {
-			originalUrl = r.Header.Get("X-Forwarded-Uri")
-		}
-		if originalUrl != "" {
+		if originalUrl := originalURI(r); originalUrl != "" {
 			if parsed, err := url.ParseRequestURI(originalUrl); err == nil {
 				originalUrl = parsed.Path
 			}
@@ -202,11 +198,7 @@ func NewHeadersChecker(headermap map[string]string) (checker.Impl, error) {
 func (pc *ParsedConfig) ValidateRequestPath(r *http.Request) error {
 	paths := []string{r.URL.Path}
 	if pc.SubrequestMode {
-		original := r.Header.Get("X-Original-Uri")
-		if original == "" {
-			original = r.Header.Get("X-Forwarded-Uri")
-		}
-		if original != "" {
+		if original := originalURI(r); original != "" {
 			u, err := url.ParseRequestURI(original)
 			if err != nil {
 				return fmt.Errorf("%w: X-Original-Uri is not a valid request URI", ErrInvalidRequestPath)
@@ -227,9 +219,54 @@ func (pc *ParsedConfig) ValidateRequestPath(r *http.Request) error {
 	return nil
 }
 
+// originalURI returns the URI of the protected request that a reverse proxy
+// forwarded in subrequest auth mode. Proxies disagree on the header name.
+func originalURI(r *http.Request) string {
+	if uri := r.Header.Get("X-Original-Uri"); uri != "" {
+		return uri
+	}
+	return r.Header.Get("X-Forwarded-Uri")
+}
+
 // challengePagePath is where Anubis serves the challenge page.
 func challengePagePath() string {
 	return strings.TrimSuffix(anubis.BasePrefix, "/") + "/.within.website/"
+}
+
+// IsChallengePagePath reports whether p is the Anubis challenge page path.
+func IsChallengePagePath(p string) bool {
+	return strings.TrimSuffix(pathForPolicy(p), "/") == strings.TrimSuffix(pathForPolicy(challengePagePath()), "/")
+}
+
+// RawRedirectTarget recovers the redir parameter from a challenge page URL that
+// a reverse proxy built by concatenating an unescaped target. The target's own
+// '&' separators then live in the raw query string, and the normal query parser
+// would truncate the target at the first one. Only values that already look
+// like a URL are recovered; properly encoded values are left to the normal
+// query parser.
+func RawRedirectTarget(u *url.URL) (string, bool) {
+	if u == nil {
+		return "", false
+	}
+
+	raw, ok := strings.CutPrefix(u.RawQuery, "redir=")
+	if !ok || raw == "" || strings.HasPrefix(raw, "//") {
+		return "", false
+	}
+
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(raw, "/") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return raw, true
+	}
+
+	return "", false
+}
+
+func redirectTarget(u *url.URL) string {
+	if raw, ok := RawRedirectTarget(u); ok {
+		return raw
+	}
+	return u.Query().Get("redir")
 }
 
 // policyTargetURL returns the URL that path-based rules should evaluate when r
@@ -243,19 +280,16 @@ func challengePagePath() string {
 // Nested challenge page URLs (old pages, hand-crafted links) are unwrapped for
 // the same reason.
 func policyTargetURL(r *http.Request) *url.URL {
-	if r.URL == nil {
+	if r.URL == nil || !IsChallengePagePath(r.URL.Path) {
 		return nil
 	}
 
 	pagePath := strings.TrimSuffix(pathForPolicy(challengePagePath()), "/")
-	if strings.TrimSuffix(pathForPolicy(r.URL.Path), "/") != pagePath {
-		return nil
-	}
 
 	var target *url.URL
 	u := r.URL
 	for range 4 {
-		redir := u.Query().Get("redir")
+		redir := redirectTarget(u)
 		if redir == "" {
 			return target
 		}

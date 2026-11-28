@@ -79,11 +79,7 @@ func (cr *CELRequest) ResolveName(name string) (any, bool) {
 			return pathForPolicy(target.Path), true
 		}
 		if cr.subRequestMode {
-			original := cr.Header.Get("X-Original-Uri")
-			if original == "" {
-				original = cr.Header.Get("X-Forwarded-Uri")
-			}
-			if original != "" {
+			if original := originalURI(cr.Request); original != "" {
 				u, err := url.ParseRequestURI(original)
 				if err != nil {
 					return nil, false
@@ -93,6 +89,18 @@ func (cr *CELRequest) ResolveName(name string) (any, bool) {
 		}
 		return pathForPolicy(cr.URL.Path), true
 	case "query":
+		if target := policyTargetURL(cr.Request); target != nil {
+			return expressions.URLValues{Values: target.Query()}, true
+		}
+		if cr.subRequestMode {
+			if original := originalURI(cr.Request); original != "" {
+				u, err := url.ParseRequestURI(original)
+				if err != nil {
+					return nil, false
+				}
+				return expressions.URLValues{Values: u.Query()}, true
+			}
+		}
 		return expressions.URLValues{Values: cr.URL.Query()}, true
 	case "headers":
 		return expressions.HTTPHeaders{Header: cr.Header}, true

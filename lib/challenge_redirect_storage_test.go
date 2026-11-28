@@ -108,6 +108,55 @@ func TestPassChallengeFallsBackToClientRedirect(t *testing.T) {
 	}
 }
 
+// TestChallengeStoresRawRedirectTarget covers reverse proxies that place an
+// unescaped URI into redir. The target's own '&' separators must be kept, and
+// redemption must use the stored full target even if the client only submits
+// the truncated part.
+func TestChallengeStoresRawRedirectTarget(t *testing.T) {
+	srv := spawnAnubis(t, Options{Policy: loadPolicies(t, "./testdata/zero_difficulty.yaml", 0)})
+	original := "/product?utm_source=newsletter&utm_campaign=spring%26sale"
+
+	req := httptest.NewRequest(http.MethodGet, "/.within.website/?redir="+original, nil)
+	req.Header.Set("X-Real-IP", "192.0.2.1")
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+
+	lg := slog.Default()
+	cr, rule, err := srv.check(req, lg)
+	if err != nil {
+		t.Fatalf("check failed: %v", err)
+	}
+	chall, err := srv.issueChallenge(context.Background(), req, lg, cr, rule)
+	if err != nil {
+		t.Fatalf("can't issue challenge: %v", err)
+	}
+
+	if got := storedChallenge(t, srv, chall.ID).RedirectURL; got != original {
+		t.Errorf("stored redirect target = %q, wanted %q", got, original)
+	}
+
+	rec := submitChallengeWithRedirect(t, srv, chall, "/product?utm_source=newsletter", "192.0.2.1", "Mozilla/5.0")
+	if rec.Code != http.StatusFound {
+		t.Fatalf("wanted %d, got %d: %s", http.StatusFound, rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Location"); got != original {
+		t.Errorf("Location = %q, wanted %q", got, original)
+	}
+}
+
+// TestChallengeRedirectTargetIgnoresApplicationRedirParam keeps embedded
+// deployments working: an application URL such as /login?redir=/dashboard is
+// not an Anubis challenge page, so its redir parameter must not become the
+// challenge redirect target.
+func TestChallengeRedirectTargetIgnoresApplicationRedirParam(t *testing.T) {
+	srv := spawnAnubis(t, Options{Policy: loadPolicies(t, "./testdata/zero_difficulty.yaml", 0)})
+
+	req := httptest.NewRequest(http.MethodGet, "/login?redir=/dashboard", nil)
+	redir, source := srv.challengeRedirectTarget(req)
+	if redir != "/login?redir=/dashboard" || source != "request_uri" {
+		t.Errorf("challengeRedirectTarget() = (%q, %q), want (%q, %q)", redir, source, "/login?redir=/dashboard", "request_uri")
+	}
+}
+
 func TestChallengeDoesNotStoreOversizedRedirect(t *testing.T) {
 	srv := spawnAnubis(t, Options{Policy: loadPolicies(t, "./testdata/zero_difficulty.yaml", 0)})
 	original := "https://example.com/product?q=" + strings.Repeat("a", maxStoredRedirect)
