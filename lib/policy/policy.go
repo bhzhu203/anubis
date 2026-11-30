@@ -83,7 +83,21 @@ func newParsedConfig(orig *config.Config) *ParsedConfig {
 	}
 }
 
+// ParseConfig parses and validates a policy configuration.
 func ParseConfig(ctx context.Context, fin io.Reader, fname string, defaultDifficulty int, logLevel string, subrequestMode bool) (*ParsedConfig, error) {
+	return parseConfig(ctx, fin, fname, defaultDifficulty, logLevel, subrequestMode, false)
+}
+
+// ParseConfigForCheck is like ParseConfig, but it does not open the configured
+// storage backend. The backend configuration is still validated, then a
+// volatile in-memory store is used. This allows configuration checks to run
+// while a server holding an exclusive datastore lock (such as bbolt) is
+// running.
+func ParseConfigForCheck(ctx context.Context, fin io.Reader, fname string, defaultDifficulty int, logLevel string, subrequestMode bool) (*ParsedConfig, error) {
+	return parseConfig(ctx, fin, fname, defaultDifficulty, logLevel, subrequestMode, true)
+}
+
+func parseConfig(ctx context.Context, fin io.Reader, fname string, defaultDifficulty int, logLevel string, subrequestMode bool, checkOnly bool) (*ParsedConfig, error) {
 	c, err := config.Load(fin, fname)
 	if err != nil {
 		return nil, err
@@ -159,16 +173,29 @@ func ParseConfig(ctx context.Context, fin io.Reader, fname string, defaultDiffic
 	}
 
 	stFac, ok := store.Get(c.Store.Backend)
-	switch ok {
-	case true:
-		store, err := stFac.Build(ctx, c.Store.Parameters)
+	switch {
+	case !ok:
+		validationErrs = append(validationErrs, config.ErrUnknownStoreBackend)
+	case checkOnly:
+		memFac, ok := store.Get("memory")
+		if !ok {
+			validationErrs = append(validationErrs, errors.New(`store backend "memory" is not registered`))
+			break
+		}
+
+		memStore, err := memFac.Build(ctx, nil)
 		if err != nil {
 			validationErrs = append(validationErrs, err)
 		} else {
-			result.Store = store
+			result.Store = memStore
 		}
-	case false:
-		validationErrs = append(validationErrs, config.ErrUnknownStoreBackend)
+	default:
+		st, err := stFac.Build(ctx, c.Store.Parameters)
+		if err != nil {
+			validationErrs = append(validationErrs, err)
+		} else {
+			result.Store = st
+		}
 	}
 
 	result.DnsCache = dns.NewDNSCache(result.orig.DNSTTL.Forward, result.orig.DNSTTL.Reverse, result.Store)

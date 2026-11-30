@@ -22,9 +22,22 @@ func decodeRawYAML(raw json.RawMessage, strict bool, out any) error {
 // decodeYAMLDocument reads a single YAML document from fin and decodes it into
 // out, optionally rejecting unknown fields.
 func decodeYAMLDocument(fin io.Reader, strict bool, out any) error {
-	var raw json.RawMessage
-	if err := yaml.NewYAMLToJSONDecoder(fin).Decode(&raw); err != nil {
+	data, err := io.ReadAll(fin)
+	if err != nil {
 		return err
 	}
-	return decodeRawYAML(raw, strict, out)
+
+	var raw json.RawMessage
+	if err := yaml.NewYAMLToJSONDecoder(bytes.NewReader(data)).Decode(&raw); err != nil {
+		return err
+	}
+
+	if err := decodeRawYAML(raw, strict, out); err != nil {
+		if strict {
+			return annotateUnknownFields(err, data, out)
+		}
+		return err
+	}
+
+	return nil
 }

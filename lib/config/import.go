@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,11 +111,18 @@ func (is *ImportStatement) load(strict bool) error {
 	}
 	defer fin.Close() //nolint:errcheck
 
+	data, err := io.ReadAll(fin)
+	if err != nil {
+		return fmt.Errorf("%w: can't parse %s: %w", ErrInvalidImportStatement, is.Import, err)
+	}
+
+	docs, derr := yamlDocumentNodes(data)
+
 	var imported []BotOrImport
 	var result []BotConfig
 
-	dec := yaml.NewYAMLToJSONDecoder(fin)
-	for {
+	dec := yaml.NewYAMLToJSONDecoder(bytes.NewReader(data))
+	for docIndex := 0; ; docIndex++ {
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {
 			if errors.Is(err, io.EOF) {
@@ -125,6 +133,9 @@ func (is *ImportStatement) load(strict bool) error {
 
 		var doc []BotOrImport
 		if err := decodeRawYAML(raw, strict, &doc); err != nil {
+			if strict && derr == nil && docIndex < len(docs) {
+				err = annotateUnknownFieldsInNode(err, docs[docIndex], &doc)
+			}
 			return fmt.Errorf("%w: can't parse %s: %w", ErrInvalidImportStatement, is.Import, err)
 		}
 		imported = append(imported, doc...)

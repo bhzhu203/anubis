@@ -64,6 +64,17 @@ type Options struct {
 }
 
 func LoadPoliciesOrDefault(ctx context.Context, fname string, defaultDifficulty int, logLevel string, subrequestMode bool) (*policy.ParsedConfig, error) {
+	return loadPoliciesOrDefault(ctx, fname, defaultDifficulty, logLevel, subrequestMode, false)
+}
+
+// LoadPoliciesOrDefaultForCheck parses the policy the way `anubis -t` needs:
+// everything is validated, but the configured persistent store is not opened,
+// so a running server holding its lock does not block the check.
+func LoadPoliciesOrDefaultForCheck(ctx context.Context, fname string, defaultDifficulty int, logLevel string, subrequestMode bool) (*policy.ParsedConfig, error) {
+	return loadPoliciesOrDefault(ctx, fname, defaultDifficulty, logLevel, subrequestMode, true)
+}
+
+func loadPoliciesOrDefault(ctx context.Context, fname string, defaultDifficulty int, logLevel string, subrequestMode bool, checkOnly bool) (*policy.ParsedConfig, error) {
 	var fin io.ReadCloser
 	var err error
 
@@ -87,7 +98,12 @@ func LoadPoliciesOrDefault(ctx context.Context, fname string, defaultDifficulty 
 		}
 	}(fin)
 
-	anubisPolicy, err := policy.ParseConfig(ctx, fin, fname, defaultDifficulty, logLevel, subrequestMode)
+	var anubisPolicy *policy.ParsedConfig
+	if checkOnly {
+		anubisPolicy, err = policy.ParseConfigForCheck(ctx, fin, fname, defaultDifficulty, logLevel, subrequestMode)
+	} else {
+		anubisPolicy, err = policy.ParseConfig(ctx, fin, fname, defaultDifficulty, logLevel, subrequestMode)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("can't parse policy file %s: %w", fname, err)
 	}

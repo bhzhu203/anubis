@@ -289,7 +289,7 @@ func checkConfiguration(ctx context.Context) error {
 	}
 
 	lg.InfoContext(ctx, "loading policy file", "fname", *policyFname)
-	policy, err := libanubis.LoadPoliciesOrDefault(ctx, *policyFname, *challengeDifficulty, *slogLevel, strings.TrimSpace(*target) == "")
+	policy, err := libanubis.LoadPoliciesOrDefaultForCheck(ctx, *policyFname, *challengeDifficulty, *slogLevel, strings.TrimSpace(*target) == "")
 	if err != nil {
 		return fmt.Errorf("can't parse policy file: %w", err)
 	}
