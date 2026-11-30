@@ -243,7 +243,9 @@ func TestPolicyMismatchAcceptsIfNotHarder(t *testing.T) {
 				c.PolicyRuleHash = "other-rule"
 				c.Difficulty = tt.storedDifficulty
 			})
-			nonce, response := solvePrefix(t, chall.Challenge, tt.currentDifficulty)
+			// The stored challenge is authoritative, so the client must have
+			// solved the difficulty it was issued with.
+			nonce, response := solvePrefix(t, chall.Challenge, tt.storedDifficulty)
 
 			rec := submitChallengeProof(t, srv, chall, "192.0.2.1", "Mozilla/5.0", nonce, response)
 			if rec.Code != http.StatusFound {
@@ -293,9 +295,25 @@ func TestPolicyMismatchAcceptsOnlyIfNotHarder(t *testing.T) {
 			},
 		},
 		{
-			name: "extensions changed",
+			name: "metarefresh cannot satisfy proof of work",
 			mutate: func(_ *Server, c *challenge.Challenge) {
-				c.Extensions = []string{"css-load"}
+				c.Method = "metarefresh"
+			},
+		},
+		{
+			name: "different proof of work method",
+			mutate: func(_ *Server, c *challenge.Challenge) {
+				c.Method = "slow"
+			},
+		},
+		{
+			name: "current rule needs an extension the challenge did not run",
+			mutate: func(srv *Server, _ *challenge.Challenge) {
+				for _, threshold := range srv.policy.Thresholds {
+					if threshold.Challenge != nil {
+						threshold.Challenge.Extensions = []string{"css-load"}
+					}
+				}
 			},
 		},
 	}

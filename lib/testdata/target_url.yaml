@@ -1,0 +1,13 @@
+bots:
+  - name: challenge-preview
+    expression: query.exists(k, k == "preview")
+    action: CHALLENGE
+    challenge:
+      algorithm: fast
+      difficulty: 1
+
+dnsbl: false
+
+status_codes:
+  CHALLENGE: 200
+  DENY: 200

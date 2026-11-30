@@ -12,6 +12,7 @@ type Challenge struct {
 	PolicyRuleHash string            `json:"policyRuleHash,omitempty"` // Hash of the policy rule that issued this challenge
 	RedirectURL    string            `json:"redirectURL,omitempty"`    // Validated redirect target saved at issuance
 	Difficulty     int               `json:"difficulty,omitempty"`     // Difficulty that was in effect when issued
+	Weight         *int              `json:"weight,omitempty"`         // Policy weight that was in effect when issued
 	Spent          bool              `json:"spent"`                    // Has the challenge already been solved?
 	Extensions     []string          `json:"extensions"`               // Challenge extensions that must validate before a JWT is issued
 }

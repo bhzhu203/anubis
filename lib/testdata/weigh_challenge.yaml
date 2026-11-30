@@ -1,0 +1,26 @@
+bots:
+  - name: hefty-client
+    expression: '"x-hefty" in headers && headers["x-hefty"] == "yes"'
+    action: WEIGH
+    weight:
+      adjust: 100
+
+dnsbl: false
+
+status_codes:
+  CHALLENGE: 200
+  DENY: 200
+
+thresholds:
+  - name: light
+    expression: weight < 50
+    action: CHALLENGE
+    challenge:
+      algorithm: fast
+      difficulty: 0
+  - name: heavy
+    expression: weight >= 50
+    action: CHALLENGE
+    challenge:
+      algorithm: fast
+      difficulty: 1

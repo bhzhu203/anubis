@@ -138,30 +138,16 @@ func (s *Server) getCookie(r *http.Request, base string) (*http.Cookie, error) {
 
 // authCookieName returns the auth cookie name scoped to rule. Scoping auth
 // cookies per rule lets a client keep the pass for every challenge rule it has
-// solved instead of each new rule overwriting the previous pass. Scoping is
-// opt-in because integrations that read the auth cookie by its exact name
-// expect the upstream cookie name.
+// solved instead of each new rule overwriting the previous pass. A pass is
+// accepted for any rule whose requirements it satisfies, so a changed rule hash
+// does not force a new challenge. Scoping is opt-in because integrations that
+// read the auth cookie by its exact name expect the upstream cookie name.
 func (s *Server) authCookieName(rule *policy.Bot) string {
 	legacy := s.cookieName(anubis.CookieName)
 	if rule == nil || !s.policy.PassChallenge.GetRuleScopedCookies() {
 		return legacy
 	}
 	return legacy + "-" + rule.Hash()
-}
-
-// getAuthCookie returns the auth cookie for rule, falling back to the legacy
-// unscoped cookie so passes issued before per-rule scoping keep working until
-// they expire.
-func (s *Server) getAuthCookie(r *http.Request, rule *policy.Bot) (*http.Cookie, error) {
-	name := s.authCookieName(rule)
-	ckie, err := r.Cookie(name)
-	if err == nil || !errors.Is(err, http.ErrNoCookie) {
-		return ckie, err
-	}
-	if legacy := s.cookieName(anubis.CookieName); legacy != name {
-		return r.Cookie(legacy)
-	}
-	return ckie, err
 }
 
 func (s *Server) setAuthCookie(w http.ResponseWriter, rule *policy.Bot, cookieOpts CookieOpts) {

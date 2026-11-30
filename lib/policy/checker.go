@@ -280,6 +280,13 @@ func redirectTarget(u *url.URL) string {
 // Nested challenge page URLs (old pages, hand-crafted links) are unwrapped for
 // the same reason.
 func policyTargetURL(r *http.Request) *url.URL {
+	// A context target installed by Anubis wins over the request URL, but a
+	// challenge page target still needs unwrapping so nested redir links keep
+	// resolving to the page the client actually wants.
+	if target, ok := TargetURL(r.Context()); ok && !IsChallengePagePath(target.Path) {
+		return target
+	}
+
 	if r.URL == nil || !IsChallengePagePath(r.URL.Path) {
 		return nil
 	}

@@ -268,6 +268,7 @@ func (s *Server) issueChallengeWithRedirect(ctx context.Context, r *http.Request
 		RandomData:     hex.EncodeToString(randomData),
 		IssuedAt:       time.Now(),
 		Difficulty:     rule.Challenge.Difficulty,
+		Weight:         &cr.Weight,
 		PolicyRuleHash: rule.Hash(),
 		RedirectURL:    storedRedir,
 		Extensions:     slices.Clone(rule.Challenge.Extensions),
@@ -323,13 +324,17 @@ func (s *Server) hydrateChallengeRule(rule *policy.Bot, chall *challenge.Challen
 		rule.Challenge = &config.ChallengeRules{}
 	}
 
-	if rule.Challenge.Difficulty == 0 {
+	if rule.Challenge.Difficulty != chall.Difficulty {
+		lg.Debug("using the difficulty stored with the challenge", "rule", rule.Name, "policy", rule.Challenge.Difficulty, "stored", chall.Difficulty)
 		rule.Challenge.Difficulty = chall.Difficulty
 	}
 	if rule.Challenge.ReportAs != 0 {
 		s.logger.Warn("[DEPRECATION] the report_as field in this bot rule is deprecated, see https://github.com/TecharoHQ/anubis/issues/1310 for more information", "bot_name", rule.Name, "difficulty", rule.Challenge.Difficulty, "report_as", rule.Challenge.ReportAs)
 	}
-	if rule.Challenge.Algorithm == "" {
+	if chall.Method != "" {
+		// The stored method and difficulty describe what the client was asked
+		// to solve. A policy change between issuance and redemption must not
+		// change the strength required to redeem the outstanding challenge.
 		rule.Challenge.Algorithm = chall.Method
 	}
 
@@ -424,65 +429,12 @@ func (s *Server) maybeReverseProxy(w http.ResponseWriter, r *http.Request, httpS
 		return
 	}
 
-	ckie, err := s.getAuthCookie(r, rule)
-	if err != nil {
-		// Don't clear the cookie, there is none to clear. This response can land
+	if ckie, _ := s.findAuthorizingAuthCookie(r, rule); ckie == nil {
+		// Don't clear cookies when none are present: this response can land
 		// after a concurrent pass-challenge issued a valid one and would delete
 		// it. See https://github.com/TecharoHQ/anubis/issues/1314
-		lg.DebugContext(r.Context(), "cookie not found", "path", r.URL.Path)
-		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
-		return
-	}
-
-	if err := ckie.Valid(); err != nil {
-		lg.DebugContext(r.Context(), "cookie is invalid", "err", err)
-		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
-		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
-		return
-	}
-
-	if time.Now().After(ckie.Expires) && !ckie.Expires.IsZero() {
-		lg.DebugContext(r.Context(), "cookie expired", "path", r.URL.Path)
-		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
-		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
-		return
-	}
-
-	token, err := jwt.ParseWithClaims(ckie.Value, jwt.MapClaims{}, s.getTokenKeyfunc(), jwt.WithExpirationRequired(), jwt.WithStrictDecoding())
-
-	if err != nil || !token.Valid {
-		lg.DebugContext(r.Context(), "invalid token", "path", r.URL.Path, "err", err)
-		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
-		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
-		return
-	}
-
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		lg.DebugContext(r.Context(), "invalid token claims type", "path", r.URL.Path)
-		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
-		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
-		return
-	}
-
-	policyRule, ok := claims["policyRule"].(string)
-	if !ok {
-		lg.DebugContext(r.Context(), "policyRule claim is not a string")
-		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
-		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
-		return
-	}
-
-	if policyRule != rule.Hash() {
-		lg.DebugContext(r.Context(), "user originally passed with a different rule, issuing new challenge", "old", policyRule, "new", rule.Name)
-		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
-		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
-		return
-	}
-
-	if s.opts.JWTRestrictionHeader != "" && claims["restriction"] != internal.SHA256sum(r.Header.Get(s.opts.JWTRestrictionHeader)) {
-		lg.DebugContext(r.Context(), "JWT restriction header is invalid")
-		s.clearCookieWithName(w, ckie.Name, CookieOpts{Path: cookiePath, Host: r.Host})
+		lg.DebugContext(r.Context(), "no auth cookie satisfies the current rule", "path", r.URL.Path)
+		s.clearRejectedAuthCookies(w, r, rule, cookiePath)
 		s.RenderIndex(w, r, cr, rule, httpStatusOnly)
 		return
 	}
@@ -611,6 +563,9 @@ func (s *Server) MakeChallenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if target, err := url.ParseRequestURI(redir); err == nil {
+		r = r.WithContext(policy.WithTargetURL(r.Context(), target))
+	}
 	r.URL.Path = redir
 
 	encoder := json.NewEncoder(w)
@@ -715,17 +670,14 @@ func challengeRuleMismatch(cr policy.CheckResult, rule *policy.Bot, chall *chall
 	}
 }
 
-// mismatchNotHarder reports whether the current rule costs no more than the
-// rule the stored challenge was issued for. Only the stored challenge fields
-// are compared: same method, same extensions, and a difficulty no higher than
-// the one the client already solved.
+// mismatchNotHarder reports whether the challenge the client solved satisfies
+// the current rule's requirements. metarefresh is weaker than any proof of
+// work, and proof-of-work methods are compared by work within the same method.
 func mismatchNotHarder(cr policy.CheckResult, rule *policy.Bot, chall *challenge.Challenge) bool {
 	if cr.Rule != config.RuleChallenge || rule == nil || rule.Challenge == nil {
 		return false
 	}
-	return chall.Method == rule.Challenge.Algorithm &&
-		slices.Equal(chall.Extensions, rule.Challenge.Extensions) &&
-		rule.Challenge.Difficulty <= chall.Difficulty
+	return challengeAtLeastAsHard(chall.Method, chall.Difficulty, chall.Extensions, rule.Challenge)
 }
 
 // mismatchRechallengeTTL bounds how long a client is offered a replacement
@@ -788,6 +740,7 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// used by the path checker rule
+	r = r.WithContext(policy.WithTargetURL(r.Context(), redirURL))
 	r.URL = redirURL
 
 	cr, rule, err := s.check(r, lg)
@@ -818,6 +771,27 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Redemption requests carry different headers and cookies than the request
+	// that issued the challenge, so WEIGH rules can put the client in a
+	// different threshold bucket. Re-evaluate with the weight recorded at
+	// issuance, which is what the client's page promised.
+	if chall.Weight != nil {
+		r = r.WithContext(policy.WithPinnedWeight(r.Context(), *chall.Weight))
+		if *chall.Weight != cr.Weight {
+			cr, rule, err = s.check(r, lg)
+			if err != nil {
+				lg.ErrorContext(r.Context(), "check failed with the weight stored with the challenge", "err", err)
+				if errors.Is(err, policy.ErrInvalidRequestPath) {
+					s.respondWithStatus(w, r, localizer.T("invalid_redirect"), "", http.StatusBadRequest)
+					return
+				}
+				s.respondWithError(w, r, fmt.Sprintf("%s \"passChallenge\"", localizer.T("internal_server_error")), makeCode(err))
+				return
+			}
+			lg = lg.With("check_result", cr)
+		}
+	}
+
 	// Prefer the target stored when the challenge was issued. Clients can lose
 	// or truncate redir (stale cached JS, hand-built requests), which used to
 	// send visitors to the wrong page and could even fail the policy check.
@@ -838,6 +812,7 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 
 			// Re-evaluate the policy against the stored target so the pass
 			// matches the rule the challenge was issued for.
+			r = r.WithContext(policy.WithTargetURL(r.Context(), redirURL))
 			r.URL = redirURL
 			cr, rule, err = s.check(r, lg)
 			if err != nil {
@@ -881,7 +856,19 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 			"current_method", currentMethod,
 			"current_difficulty", currentDifficulty,
 		)
-		if s.policy.PassChallenge.GetMismatch().GetAcceptIfNotHarder() && mismatchNotHarder(cr, rule, chall) {
+		switch {
+		case cr.Rule == config.RuleAllow && chall.Method != "":
+			// The current request is allowed, so there is nothing left to gate.
+			// Rejecting here would strand clients whose target was allowlisted
+			// while their challenge was outstanding. Challenges without a
+			// method cannot be validated and fall through to the normal
+			// mismatch handling.
+			lg.InfoContext(r.Context(), "challenge mismatch accepted, the current rule allows the request",
+				"challenge", chall.ID,
+				"reason", reason,
+				"action", "accept",
+			)
+		case s.policy.PassChallenge.GetMismatch().GetAcceptIfNotHarder() && mismatchNotHarder(cr, rule, chall):
 			lg.InfoContext(r.Context(), "challenge mismatch accepted, current rule is not harder",
 				"challenge", chall.ID,
 				"reason", reason,
@@ -889,7 +876,7 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 				"stored_difficulty", storedDifficulty,
 				"current_difficulty", currentDifficulty,
 			)
-		} else if s.shouldRechallengeMismatch(r, cr, redirURL) {
+		case s.shouldRechallengeMismatch(r, cr, redirURL):
 			lg.InfoContext(r.Context(), "challenge mismatch, offering a replacement challenge",
 				"challenge", chall.ID,
 				"reason", reason,
@@ -907,7 +894,7 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 			})
 			http.Redirect(w, r, challengePageURL(redir), http.StatusFound)
 			return
-		} else {
+		default:
 			lg.InfoContext(r.Context(), "challenge mismatch, rejecting the submission",
 				"challenge", chall.ID,
 				"reason", reason,
@@ -1044,10 +1031,12 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 
 	// check if JWTRestrictionHeader is set and header is in request
 	claims := jwt.MapClaims{
-		"challenge":  chall.ID,
-		"method":     rule.Challenge.Algorithm,
-		"policyRule": rule.Hash(),
-		"action":     string(cr.Rule),
+		"challenge":        chall.ID,
+		"method":           rule.Challenge.Algorithm,
+		"policyRule":       rule.Hash(),
+		"action":           string(cr.Rule),
+		"solvedDifficulty": chall.Difficulty,
+		"solvedExtensions": slices.Clone(chall.Extensions),
 	}
 	if s.opts.JWTRestrictionHeader != "" {
 		if r.Header.Get(s.opts.JWTRestrictionHeader) == "" {
@@ -1147,37 +1136,8 @@ func (s *Server) respondChallengeUnavailable(w http.ResponseWriter, r *http.Requ
 // authCookieAuthorizes reports whether r carries an auth cookie that would pass
 // this rule, mirroring the checks made on protected requests.
 func (s *Server) authCookieAuthorizes(r *http.Request, rule *policy.Bot) bool {
-	ckie, err := s.getAuthCookie(r, rule)
-	if err != nil {
-		return false
-	}
-	if err := ckie.Valid(); err != nil {
-		return false
-	}
-	if time.Now().After(ckie.Expires) && !ckie.Expires.IsZero() {
-		return false
-	}
-
-	token, err := jwt.ParseWithClaims(ckie.Value, jwt.MapClaims{}, s.getTokenKeyfunc(), jwt.WithExpirationRequired(), jwt.WithStrictDecoding())
-	if err != nil || !token.Valid {
-		return false
-	}
-
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		return false
-	}
-
-	policyRule, ok := claims["policyRule"].(string)
-	if !ok || policyRule != rule.Hash() {
-		return false
-	}
-
-	if s.opts.JWTRestrictionHeader != "" && claims["restriction"] != internal.SHA256sum(r.Header.Get(s.opts.JWTRestrictionHeader)) {
-		return false
-	}
-
-	return true
+	ckie, _ := s.findAuthorizingAuthCookie(r, rule)
+	return ckie != nil
 }
 
 // challengePageURL builds the same-origin challenge page URL for redir. The
@@ -1298,6 +1258,13 @@ func (s *Server) check(r *http.Request, lg *slog.Logger) (policy.CheckResult, *p
 				weight += b.Weight.Adjust
 			}
 		}
+	}
+
+	if pinned, ok := policy.PinnedWeight(r.Context()); ok {
+		if pinned != weight {
+			lg.DebugContext(r.Context(), "using the weight stored with the challenge", "evaluated", weight, "stored", pinned)
+		}
+		weight = pinned
 	}
 
 	for _, t := range s.policy.Thresholds {
