@@ -271,6 +271,7 @@ func (s *Server) issueChallengeWithRedirect(ctx context.Context, r *http.Request
 		Weight:         &cr.Weight,
 		PolicyRuleHash: rule.Hash(),
 		RedirectURL:    storedRedir,
+		Host:           policy.RequestHostname(r, s.policy.SubrequestMode),
 		Extensions:     slices.Clone(rule.Challenge.Extensions),
 		Metadata: map[string]string{
 			"User-Agent": r.Header.Get("User-Agent"),
@@ -773,23 +774,36 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 
 	// Redemption requests carry different headers and cookies than the request
 	// that issued the challenge, so WEIGH rules can put the client in a
-	// different threshold bucket. Re-evaluate with the weight recorded at
+	// different threshold bucket and a rewritten redirect can select a
+	// different domain rule. Re-evaluate with the weight and host recorded at
 	// issuance, which is what the client's page promised.
+	recheck := false
+	if chall.Host != "" {
+		if host := policy.RequestHostname(r, s.policy.SubrequestMode); host != chall.Host {
+			lg.DebugContext(r.Context(), "using the host stored with the challenge", "evaluated", host, "stored", chall.Host)
+			recheck = true
+		}
+		r = r.WithContext(policy.WithPinnedHost(r.Context(), chall.Host))
+	}
 	if chall.Weight != nil {
 		r = r.WithContext(policy.WithPinnedWeight(r.Context(), *chall.Weight))
 		if *chall.Weight != cr.Weight {
-			cr, rule, err = s.check(r, lg)
-			if err != nil {
-				lg.ErrorContext(r.Context(), "check failed with the weight stored with the challenge", "err", err)
-				if errors.Is(err, policy.ErrInvalidRequestPath) {
-					s.respondWithStatus(w, r, localizer.T("invalid_redirect"), "", http.StatusBadRequest)
-					return
-				}
-				s.respondWithError(w, r, fmt.Sprintf("%s \"passChallenge\"", localizer.T("internal_server_error")), makeCode(err))
+			lg.DebugContext(r.Context(), "using the weight stored with the challenge", "evaluated", cr.Weight, "stored", *chall.Weight)
+			recheck = true
+		}
+	}
+	if recheck {
+		cr, rule, err = s.check(r, lg)
+		if err != nil {
+			lg.ErrorContext(r.Context(), "check failed with the weight stored with the challenge", "err", err)
+			if errors.Is(err, policy.ErrInvalidRequestPath) {
+				s.respondWithStatus(w, r, localizer.T("invalid_redirect"), "", http.StatusBadRequest)
 				return
 			}
-			lg = lg.With("check_result", cr)
+			s.respondWithError(w, r, fmt.Sprintf("%s \"passChallenge\"", localizer.T("internal_server_error")), makeCode(err))
+			return
 		}
+		lg = lg.With("check_result", cr)
 	}
 
 	// Prefer the target stored when the challenge was issued. Clients can lose

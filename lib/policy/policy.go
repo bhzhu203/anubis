@@ -214,6 +214,15 @@ func parseConfig(ctx context.Context, fin io.Reader, fname string, defaultDiffic
 
 		cl := checker.List{}
 
+		if b.Domains != nil {
+			c, err := NewDomainChecker(b.Domains, subrequestMode)
+			if err != nil {
+				validationErrs = append(validationErrs, fmt.Errorf("while processing rule %s domains: %w", b.Name, err))
+			} else {
+				cl = append(cl, c)
+			}
+		}
+
 		if len(b.RemoteAddr) > 0 {
 			c, err := NewRemoteAddrChecker(b.RemoteAddr)
 			if err != nil {

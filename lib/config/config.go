@@ -16,9 +16,12 @@ import (
 var (
 	ErrNoBotRulesDefined                 = errors.New("config: must define at least one (1) bot rule")
 	ErrBotMustHaveName                   = errors.New("config.Bot: must set name")
-	ErrBotMustHaveUserAgentOrPath        = errors.New("config.Bot: must set one of user_agent_regex, path_regex, headers_regex, remote_addresses, remote_addresses_url, expression, asns, or geoip")
+	ErrBotMustHaveUserAgentOrPath        = errors.New("config.Bot: must set one of user_agent_regex, path_regex, headers_regex, remote_addresses, remote_addresses_url, expression, asns, geoip, or domains")
 	ErrBotMustHaveUserAgentOrPathNotBoth = errors.New("config.Bot: must set either user_agent_regex, path_regex, and not both")
 	ErrBotMustHaveRemoteAddrOrURLNotBoth = errors.New("config.Bot: must set either remote_addresses or remote_addresses_url, and not both")
+	ErrBotDomainsIncludeAndExclude       = errors.New("config.Bot.Domains: must set either include or exclude domains, not both")
+	ErrBotDomainsEmpty                   = errors.New("config.Bot.Domains: must set at least one include or exclude domain")
+	ErrInvalidDomainPattern              = errors.New("config.Bot.Domains: invalid domain pattern")
 	ErrInvalidRemoteAddressesURL         = errors.New("config.Bot: invalid remote_addresses_url")
 	ErrUnknownAction                     = errors.New("config.Bot: unknown action")
 	ErrInvalidUserAgentRegex             = errors.New("config.Bot: invalid user agent regex")
@@ -58,6 +61,7 @@ type BotConfig struct {
 	PathRegex      *string           `json:"path_regex,omitempty" yaml:"path_regex,omitempty"`
 	HeadersRegex   map[string]string `json:"headers_regex,omitempty" yaml:"headers_regex,omitempty"`
 	Expression     *ExpressionOrList `json:"expression,omitempty" yaml:"expression,omitempty"`
+	Domains        *DomainRules      `json:"domains,omitempty" yaml:"domains,omitempty"`
 	Challenge      *ChallengeRules   `json:"challenge,omitempty" yaml:"challenge,omitempty"`
 	Weight         *Weight           `json:"weight,omitempty" yaml:"weight,omitempty"`
 
@@ -80,6 +84,7 @@ func (b BotConfig) Zero() bool {
 		b.Action != "",
 		len(b.RemoteAddr) != 0,
 		b.RemoteAddressesURL != nil,
+		b.Domains != nil,
 		b.Challenge != nil,
 		b.GeoIP != nil,
 		b.ASNs != nil,
@@ -104,6 +109,7 @@ func (b *BotConfig) Valid() error {
 		len(b.RemoteAddr) == 0 &&
 		b.RemoteAddressesURL == nil &&
 		len(b.HeadersRegex) == 0 &&
+		b.Domains == nil &&
 		b.ASNs == nil &&
 		b.GeoIP == nil
 
@@ -175,6 +181,12 @@ func (b *BotConfig) Valid() error {
 		}
 	}
 
+	if b.Domains != nil {
+		if err := b.Domains.Valid(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
 	switch b.Action {
 	case RuleAllow, RuleBenchmark, RuleChallenge, RuleDeny, RuleWeigh:
 		// okay
@@ -194,6 +206,71 @@ func (b *BotConfig) Valid() error {
 
 	if len(errs) != 0 {
 		return fmt.Errorf("config: bot entry for %q is not valid:\n%w", b.Name, errors.Join(errs...))
+	}
+
+	return nil
+}
+
+// DomainRules scopes a bot rule to a set of hostnames. Exactly one of Include
+// or Exclude must be set. Patterns are matched case-insensitively against the
+// request hostname without its port. A leading "*." matches subdomains but not
+// the bare domain.
+type DomainRules struct {
+	Include []string `json:"include,omitempty" yaml:"include,omitempty"`
+	Exclude []string `json:"exclude,omitempty" yaml:"exclude,omitempty"`
+}
+
+var domainPatternLabelRegexp = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?$`)
+
+func (dr *DomainRules) Valid() error {
+	if dr == nil {
+		return nil
+	}
+
+	if len(dr.Include) != 0 && len(dr.Exclude) != 0 {
+		return ErrBotDomainsIncludeAndExclude
+	}
+	if len(dr.Include) == 0 && len(dr.Exclude) == 0 {
+		return ErrBotDomainsEmpty
+	}
+
+	var errs []error
+	for _, pattern := range dr.Include {
+		if err := validateDomainPattern(pattern); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	for _, pattern := range dr.Exclude {
+		if err := validateDomainPattern(pattern); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	if len(errs) != 0 {
+		return fmt.Errorf("config: bot domain rules are not valid:\n%w", errors.Join(errs...))
+	}
+
+	return nil
+}
+
+func validateDomainPattern(raw string) error {
+	pattern := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
+	if pattern == "" {
+		return fmt.Errorf("%w: empty pattern", ErrInvalidDomainPattern)
+	}
+
+	labels := pattern
+	if suffix, ok := strings.CutPrefix(pattern, "*."); ok {
+		labels = suffix
+	}
+	if labels == "" || strings.Contains(labels, "*") {
+		return fmt.Errorf("%w: %q: wildcards must be the whole first label", ErrInvalidDomainPattern, raw)
+	}
+
+	for label := range strings.SplitSeq(labels, ".") {
+		if !domainPatternLabelRegexp.MatchString(label) {
+			return fmt.Errorf("%w: %q", ErrInvalidDomainPattern, raw)
+		}
 	}
 
 	return nil

@@ -135,6 +135,40 @@ func TestWithTargetURLIgnoresNil(t *testing.T) {
 	}
 }
 
+func TestPinnedHost(t *testing.T) {
+	ctx := t.Context()
+	if _, ok := PinnedHost(ctx); ok {
+		t.Fatal("PinnedHost() reported a host before one was set")
+	}
+
+	ctx = WithPinnedHost(ctx, "")
+	if _, ok := PinnedHost(ctx); ok {
+		t.Fatal("WithPinnedHost(\"\") installed a host")
+	}
+
+	ctx = WithPinnedHost(ctx, "shop.example.com")
+	host, ok := PinnedHost(ctx)
+	if !ok || host != "shop.example.com" {
+		t.Fatalf("PinnedHost() = (%q, %v), want (%q, true)", host, ok, "shop.example.com")
+	}
+}
+
+func TestRequestHostname(t *testing.T) {
+	req, err := http.NewRequest(http.MethodGet, "https://EXAMPLE.com:8443/path", nil)
+	if err != nil {
+		t.Fatalf("can't make request: %v", err)
+	}
+
+	if got := RequestHostname(req, false); got != "example.com" {
+		t.Fatalf("RequestHostname() = %q, want example.com", got)
+	}
+
+	req.Host = ""
+	if got := RequestHostname(req, false); got != "" {
+		t.Fatalf("RequestHostname() with no host = %q, want empty", got)
+	}
+}
+
 func TestPinnedWeight(t *testing.T) {
 	ctx := t.Context()
 	if _, ok := PinnedWeight(ctx); ok {

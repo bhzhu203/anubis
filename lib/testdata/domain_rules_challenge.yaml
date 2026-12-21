@@ -1,0 +1,26 @@
+bots:
+  - name: shop-challenge
+    domains:
+      include:
+        - shop.example.com
+    action: CHALLENGE
+    challenge:
+      algorithm: fast
+      difficulty: 0
+
+  - name: other-deny
+    domains:
+      include:
+        - other.example.com
+    action: DENY
+
+dnsbl: false
+
+status_codes:
+  CHALLENGE: 200
+  DENY: 200
+
+thresholds:
+  - name: allow-everyone-else
+    expression: "true"
+    action: ALLOW

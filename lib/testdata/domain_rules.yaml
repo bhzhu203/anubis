@@ -1,0 +1,48 @@
+bots:
+  - name: base-browser-weight
+    user_agent_regex: Mozilla
+    action: WEIGH
+    weight:
+      adjust: 5
+
+  - name: shop-extra-weight
+    domains:
+      include:
+        - shop.example.com
+    user_agent_regex: Mozilla
+    action: WEIGH
+    weight:
+      adjust: 30
+
+  - name: non-api-deny-bot
+    domains:
+      exclude:
+        - api.example.com
+    user_agent_regex: EvilBot
+    action: DENY
+
+  - name: admin-challenge
+    domains:
+      include:
+        - admin.example.com
+    action: CHALLENGE
+    challenge:
+      algorithm: fast
+      difficulty: 3
+
+dnsbl: false
+
+status_codes:
+  CHALLENGE: 200
+  DENY: 200
+
+thresholds:
+  - name: low
+    expression: weight < 20
+    action: ALLOW
+  - name: high
+    expression: weight >= 20
+    action: CHALLENGE
+    challenge:
+      algorithm: fast
+      difficulty: 1

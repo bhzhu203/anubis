@@ -279,3 +279,80 @@ errorLog:
 #    排查：请求返回 404 说明变体文件缺失（正常情况启动就会失败）；
 #    返回默认图说明 Host 没匹配上，注意反代要保留原始 Host 头。
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# 8) 规则绑定域名（domains，可选）
+#
+#    每条 bot 规则都可以用 domains 限定生效域名，二选一：
+#      include: 只有列表中的域名命中本规则
+#      exclude: 列表中的域名不命中本规则，其它域名照常命中
+#    include 与 exclude 互斥，不能同时出现；空列表启动会报错。
+#
+#    域名条件与规则里其它条件（UA / path / IP / expression ...）是 AND 关系；
+#    命中后仍按原有顺序参与整体策略：WEIGH 叠加权重，ALLOW/DENY/CHALLENGE
+#    先命中先返回，thresholds 最后按累计权重判断。thresholds 本身暂不支持
+#    按域名区分，它看到的是所有命中 WEIGH 规则叠加后的总权重。
+#
+#    域名匹配：
+#      - 忽略大小写、忽略端口、忽略末尾的点；
+#      - 支持整段通配 "*."，例如 *.shop.example.com 匹配 a.shop.example.com，
+#        但不匹配 shop.example.com 本身（apex 需要单独写一行）；
+#      - "*" 只能作为第一段且必须单独成段，不支持 foo*.example.com。
+#
+#    反代要求：forwardAuth 模式下按 Anubis 看到的 Host（subrequest 模式可用
+#    X-Forwarded-Host）判断；挑战页与目标站点不同域时（PUBLIC_URL），按 redir
+#    目标里的域名判断。签发挑战时会把当时的域名写入 challenge，兑换时沿用该
+#    域名，客户端改 redir 不会切换规则。
+#
+#    示例（按需去掉注释后并入上面的 bots 列表）：
+#
+#      # 所有域名：浏览器 UA 先加 5 分
+#      - name: browser-weight
+#        user_agent_regex: Mozilla|Opera
+#        action: WEIGH
+#        weight:
+#          adjust: 5
+#
+#      # include：仅商店域名（含子域）再加 30 分
+#      - name: shop-extra-weight
+#        domains:
+#          include:
+#            - shop.example.com
+#            - "*.shop.example.com"
+#        user_agent_regex: Mozilla|Opera
+#        action: WEIGH
+#        weight:
+#          adjust: 30
+#
+#      # exclude：内网地址放行，但 API 域名除外
+#      - name: partner-network-allow
+#        domains:
+#          exclude:
+#            - api.example.com
+#        remote_addresses:
+#          - 10.0.0.0/8
+#        action: ALLOW
+#
+#      # 只写 domains 也可以：该域名下所有请求直接进入挑战
+#      - name: admin-domain-challenge
+#        domains:
+#          include:
+#            - admin.example.com
+#        action: CHALLENGE
+#        challenge:
+#          algorithm: fast
+#          difficulty: 4
+#
+#    阈值示例（保持全局，domains 不进入 thresholds）：
+#
+#      thresholds:
+#        - name: low-suspicion
+#          expression: weight < 20
+#          action: ALLOW
+#        - name: high-suspicion
+#          expression: weight >= 20
+#          action: CHALLENGE
+#          challenge:
+#            algorithm: fast
+#            difficulty: 2
+# ---------------------------------------------------------------------------
