@@ -14,6 +14,21 @@ bots:
       # 可选：本规则签发的认证 cookie 有效期，覆盖全局 COOKIE_EXPIRATION_TIME。
       cookieExpiration: 1h
 
+  # 观察用：iOS 内嵌浏览器（WKWebView 默认 UA）+ 联盟投放参数 + 缺 Accept-Language。
+  # weight.adjust: 0 不改变权重和判定，只计入 /metrics 的 anubis_policy_results，
+  # 用于观察这类请求的量级，再决定以后是否升级为加权或挑战。
+  - name: probe-affiliate-ios-webview-nolang
+    action: WEIGH
+    weight:
+      adjust: 0
+    expression:
+      all:
+        - 'userAgent.contains("iPhone OS")'
+        - 'userAgent.contains("Mobile/15E148")'
+        - '!userAgent.contains("Safari/")'
+        - '(("sv1" in query) || ("sv_campaign_id" in query) || ("utm_source" in query))'
+        - '!("Accept-Language" in headers)'
+
 # 按域名切换挑战页动画（可选，默认所有域名都用 web/static/img/ 下的默认图）。
 # hosts 是「域名 → 变体名」的映射，一行一个域名；变体图放在
 # web/static/img/variants/<变体名>/{pensive,happy,reject}.webp。
