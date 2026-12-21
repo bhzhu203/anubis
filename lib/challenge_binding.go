@@ -12,6 +12,7 @@ type bindingVerdict struct {
 	SkipReason      string
 	UAMismatch      bool
 	IPMismatch      bool
+	ASNMismatch     bool
 	MetadataMissing bool
 }
 
@@ -80,6 +81,20 @@ func (s *Server) checkChallengeBinding(chall *challenge.Challenge, r *http.Reque
 
 		if originalPrefix != currentPrefix {
 			verdict.IPMismatch = true
+		}
+	}
+
+	if binding.GetCheckASN() {
+		original := chall.Metadata["ASN"]
+		current, _ := asnFromContext(r.Context())
+
+		if original == "" || current == "" {
+			verdict.skip("binding_asn_missing")
+			return verdict
+		}
+
+		if original != current {
+			verdict.ASNMismatch = true
 		}
 	}
 

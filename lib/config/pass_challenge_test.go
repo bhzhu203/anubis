@@ -62,8 +62,18 @@ func TestPassChallengeConfigValid(t *testing.T) {
 				Mode:           ptr(ChallengeBindingModeEnforce),
 				CheckUserAgent: ptr(false),
 				CheckIP:        ptr(false),
+				CheckASN:       ptr(false),
 			}},
 			err: ErrInvalidChallengeBindingNoChecks,
+		},
+		{
+			name: "only asn check while enforcing",
+			cfg: &PassChallengeConfig{Binding: &ChallengeBindingConfig{
+				Mode:           ptr(ChallengeBindingModeEnforce),
+				CheckUserAgent: ptr(false),
+				CheckIP:        ptr(false),
+				CheckASN:       ptr(true),
+			}},
 		},
 		{
 			name: "no checks while off is allowed",
@@ -178,6 +188,9 @@ func TestPassChallengeConfigDefaults(t *testing.T) {
 	if !binding.GetCheckUserAgent() || !binding.GetCheckIP() {
 		t.Fatal("checks should default to true")
 	}
+	if binding.GetCheckASN() {
+		t.Fatal("asn check should default to false")
+	}
 	if got := binding.GetIPv4Prefix(); got != 24 {
 		t.Fatalf("wanted 24, got %d", got)
 	}
@@ -190,6 +203,7 @@ func TestPassChallengeConfigDefaults(t *testing.T) {
 		Action:         ptr(ChallengeBindingActionDeny),
 		CheckUserAgent: ptr(false),
 		CheckIP:        ptr(true),
+		CheckASN:       ptr(true),
 		IPv4Prefix:     ptr(32),
 		IPv6Prefix:     ptr(128),
 	}
@@ -201,6 +215,9 @@ func TestPassChallengeConfigDefaults(t *testing.T) {
 	}
 	if binding.GetCheckUserAgent() || !binding.GetCheckIP() {
 		t.Fatal("unexpected check defaults")
+	}
+	if !binding.GetCheckASN() {
+		t.Fatal("wanted asn check enabled")
 	}
 	if got := binding.GetIPv4Prefix(); got != 32 {
 		t.Fatalf("wanted 32, got %d", got)

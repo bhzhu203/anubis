@@ -37,16 +37,19 @@ func TestCheckChallengeBinding(t *testing.T) {
 		meta     map[string]string
 		ip       string
 		ua       string
+		asn      string
 		wantUA   bool
 		wantIP   bool
+		wantASN  bool
 		wantSkip string
 	}{
 		{
 			name:    "off ignores everything",
 			binding: nil,
-			meta:    map[string]string{"User-Agent": "a", "X-Real-IP": "192.0.2.1"},
+			meta:    map[string]string{"User-Agent": "a", "X-Real-IP": "192.0.2.1", "ASN": "64500"},
 			ip:      "198.51.100.1",
 			ua:      "b",
+			asn:     "64501",
 		},
 		{
 			name:     "matching metadata",
@@ -173,6 +176,62 @@ func TestCheckChallengeBinding(t *testing.T) {
 			ua:       "Mozilla/5.0",
 			wantSkip: "",
 		},
+		{
+			name:     "asn check off by default",
+			binding:  &config.ChallengeBindingConfig{},
+			meta:     map[string]string{"User-Agent": "Mozilla/5.0", "X-Real-IP": "192.0.2.1", "ASN": "64500"},
+			ip:       "192.0.2.1",
+			ua:       "Mozilla/5.0",
+			asn:      "64501",
+			wantSkip: "",
+		},
+		{
+			name:     "asn match",
+			binding:  &config.ChallengeBindingConfig{CheckASN: bindingBool(true)},
+			meta:     map[string]string{"User-Agent": "Mozilla/5.0", "X-Real-IP": "192.0.2.1", "ASN": "64500"},
+			ip:       "192.0.2.1",
+			ua:       "Mozilla/5.0",
+			asn:      "64500",
+			wantSkip: "",
+		},
+		{
+			name:     "asn mismatch despite matching ip",
+			binding:  &config.ChallengeBindingConfig{CheckASN: bindingBool(true)},
+			meta:     map[string]string{"User-Agent": "Mozilla/5.0", "X-Real-IP": "192.0.2.1", "ASN": "64500"},
+			ip:       "192.0.2.1",
+			ua:       "Mozilla/5.0",
+			asn:      "64501",
+			wantASN:  true,
+			wantSkip: "",
+		},
+		{
+			name:     "asn and ip mismatch",
+			binding:  &config.ChallengeBindingConfig{CheckASN: bindingBool(true)},
+			meta:     map[string]string{"User-Agent": "Mozilla/5.0", "X-Real-IP": "192.0.2.1", "ASN": "64500"},
+			ip:       "198.51.100.1",
+			ua:       "Mozilla/5.0",
+			asn:      "64501",
+			wantIP:   true,
+			wantASN:  true,
+			wantSkip: "",
+		},
+		{
+			name:     "missing original asn",
+			binding:  &config.ChallengeBindingConfig{CheckASN: bindingBool(true)},
+			meta:     map[string]string{"User-Agent": "Mozilla/5.0", "X-Real-IP": "192.0.2.1"},
+			ip:       "192.0.2.1",
+			ua:       "Mozilla/5.0",
+			asn:      "64500",
+			wantSkip: "binding_asn_missing",
+		},
+		{
+			name:     "missing current asn",
+			binding:  &config.ChallengeBindingConfig{CheckASN: bindingBool(true)},
+			meta:     map[string]string{"User-Agent": "Mozilla/5.0", "X-Real-IP": "192.0.2.1", "ASN": "64500"},
+			ip:       "192.0.2.1",
+			ua:       "Mozilla/5.0",
+			wantSkip: "binding_asn_missing",
+		},
 	}
 
 	for _, tt := range tests {
@@ -186,6 +245,9 @@ func TestCheckChallengeBinding(t *testing.T) {
 			if tt.ua != "" {
 				req.Header.Set("User-Agent", tt.ua)
 			}
+			if tt.asn != "" {
+				req = req.WithContext(context.WithValue(req.Context(), asnContextKey, asnInfo{ASN: tt.asn, Description: "test"}))
+			}
 
 			verdict := srv.checkChallengeBinding(chall, req)
 			if verdict.UAMismatch != tt.wantUA {
@@ -193,6 +255,9 @@ func TestCheckChallengeBinding(t *testing.T) {
 			}
 			if verdict.IPMismatch != tt.wantIP {
 				t.Errorf("IPMismatch = %v, wanted %v", verdict.IPMismatch, tt.wantIP)
+			}
+			if verdict.ASNMismatch != tt.wantASN {
+				t.Errorf("ASNMismatch = %v, wanted %v", verdict.ASNMismatch, tt.wantASN)
 			}
 			if tt.wantSkip != "" {
 				if !verdict.MetadataMissing {

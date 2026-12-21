@@ -262,6 +262,7 @@ func (s *Server) issueChallengeWithRedirect(ctx context.Context, r *http.Request
 		)
 	}
 
+	asn, _ := asnFromContext(ctx)
 	chall := challenge.Challenge{
 		ID:             idStr,
 		Method:         rule.Challenge.Algorithm,
@@ -277,6 +278,7 @@ func (s *Server) issueChallengeWithRedirect(ctx context.Context, r *http.Request
 			"User-Agent": r.Header.Get("User-Agent"),
 			"X-Real-IP":  r.Header.Get("X-Real-IP"),
 			"Referer":    r.Header.Get("Referer"),
+			"ASN":        asn,
 		},
 	}
 
@@ -925,14 +927,14 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 		mode := binding.GetMode()
 		if mode == config.ChallengeBindingModeMonitor || mode == config.ChallengeBindingModeEnforce {
 			verdict := s.checkChallengeBinding(chall, r)
-			if verdict.UAMismatch || verdict.IPMismatch || verdict.MetadataMissing {
-				enforced := mode == config.ChallengeBindingModeEnforce && (verdict.UAMismatch || verdict.IPMismatch)
-				s.opts.Telemetry.RecordBinding(r, chall.ID, verdict.UAMismatch, verdict.IPMismatch, verdict.MetadataMissing, verdict.SkipReason, enforced)
+			if verdict.UAMismatch || verdict.IPMismatch || verdict.ASNMismatch || verdict.MetadataMissing {
+				enforced := mode == config.ChallengeBindingModeEnforce && (verdict.UAMismatch || verdict.IPMismatch || verdict.ASNMismatch)
+				s.opts.Telemetry.RecordBinding(r, chall.ID, verdict.UAMismatch, verdict.IPMismatch, verdict.ASNMismatch, verdict.MetadataMissing, verdict.SkipReason, enforced)
 
 				if mode == config.ChallengeBindingModeMonitor {
-					lg.DebugContext(r.Context(), "challenge binding mismatch (monitor)", "ua_mismatch", verdict.UAMismatch, "ip_mismatch", verdict.IPMismatch, "skip_reason", verdict.SkipReason)
+					lg.DebugContext(r.Context(), "challenge binding mismatch (monitor)", "ua_mismatch", verdict.UAMismatch, "ip_mismatch", verdict.IPMismatch, "asn_mismatch", verdict.ASNMismatch, "skip_reason", verdict.SkipReason)
 				} else if enforced {
-					lg.InfoContext(r.Context(), "challenge binding mismatch (enforced)", "challenge", chall.ID, "ua_mismatch", verdict.UAMismatch, "ip_mismatch", verdict.IPMismatch, "action", binding.GetAction())
+					lg.InfoContext(r.Context(), "challenge binding mismatch (enforced)", "challenge", chall.ID, "ua_mismatch", verdict.UAMismatch, "ip_mismatch", verdict.IPMismatch, "asn_mismatch", verdict.ASNMismatch, "action", binding.GetAction())
 
 					chall.Spent = true
 					j := store.JSON[challenge.Challenge]{Underlying: s.store}

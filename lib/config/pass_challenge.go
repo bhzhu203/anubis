@@ -12,7 +12,7 @@ var (
 	ErrInvalidChallengeBindingAction     = errors.New("config.PassChallenge.Binding: invalid action")
 	ErrInvalidChallengeBindingIPv4Prefix = errors.New("config.PassChallenge.Binding: ipv4Prefix must be between 0 and 32")
 	ErrInvalidChallengeBindingIPv6Prefix = errors.New("config.PassChallenge.Binding: ipv6Prefix must be between 0 and 128")
-	ErrInvalidChallengeBindingNoChecks   = errors.New("config.PassChallenge.Binding: at least one of checkUserAgent or checkIP must be enabled")
+	ErrInvalidChallengeBindingNoChecks   = errors.New("config.PassChallenge.Binding: at least one of checkUserAgent, checkIP, or checkASN must be enabled")
 	ErrInvalidChallengeBindingConfig     = errors.New("config.PassChallenge.Binding: invalid binding configuration")
 	ErrInvalidChallengeMismatchAction    = errors.New("config.PassChallenge.Mismatch: invalid action")
 )
@@ -86,6 +86,7 @@ type ChallengeBindingConfig struct {
 	Action         *ChallengeBindingAction `json:"action,omitempty" yaml:"action,omitempty"`
 	CheckUserAgent *bool                   `json:"checkUserAgent,omitempty" yaml:"checkUserAgent,omitempty"`
 	CheckIP        *bool                   `json:"checkIP,omitempty" yaml:"checkIP,omitempty"`
+	CheckASN       *bool                   `json:"checkASN,omitempty" yaml:"checkASN,omitempty"`
 	IPv4Prefix     *int                    `json:"ipv4Prefix,omitempty" yaml:"ipv4Prefix,omitempty"`
 	IPv6Prefix     *int                    `json:"ipv6Prefix,omitempty" yaml:"ipv6Prefix,omitempty"`
 }
@@ -164,7 +165,7 @@ func (c *ChallengeBindingConfig) Valid() error {
 		errs = append(errs, fmt.Errorf("%w: %d", ErrInvalidChallengeBindingIPv6Prefix, *c.IPv6Prefix))
 	}
 
-	if c.GetMode() != ChallengeBindingModeOff && !c.GetCheckUserAgent() && !c.GetCheckIP() {
+	if c.GetMode() != ChallengeBindingModeOff && !c.GetCheckUserAgent() && !c.GetCheckIP() && !c.GetCheckASN() {
 		errs = append(errs, ErrInvalidChallengeBindingNoChecks)
 	}
 
@@ -247,6 +248,15 @@ func (b *ChallengeBindingConfig) GetCheckIP() bool {
 		return true
 	}
 	return *b.CheckIP
+}
+
+// GetCheckASN reports whether the ASN recorded when the challenge was issued
+// must match the ASN of the redemption request.
+func (b *ChallengeBindingConfig) GetCheckASN() bool {
+	if b == nil || b.CheckASN == nil {
+		return false
+	}
+	return *b.CheckASN
 }
 
 func (b *ChallengeBindingConfig) GetIPv4Prefix() int {

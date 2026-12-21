@@ -57,7 +57,7 @@ passChallenge:
   ruleScopedCookies: true
 
   # -------------------------------------------------------------------------
-  # 2) UA/IP 绑定校验（防“复制 pass-challenge URL 给多个 IP/UA 的爬虫集群”）
+  # 2) UA/IP/ASN 绑定校验（防“复制 pass-challenge URL 给多个 IP/UA 的爬虫集群”）
   #
   #    mode:
   #      off (默认)  不校验，完全保持上游行为
@@ -68,7 +68,11 @@ passChallenge:
   #      rechallenge (默认)  消费旧 challenge + 清 auth/test cookie，302 重新挑战
   #      deny                消费旧 challenge + 清 cookie，403 challenge_binding_failed
   #
-  #    checkUserAgent / checkIP：默认都为 true；enforce 时不能同时关闭。
+  #    checkUserAgent / checkIP：默认都为 true。
+  #    checkASN：默认 false；与 UA/IP 是 AND 关系，开启的检查必须全部匹配。
+  #      依赖 logASN: true 且加载 GeoIP ASN 库；任一侧 ASN 缺失时 fail-open。
+  #      ASN 粒度粗：同 ASN 内换 IP 不会触发，跨 ASN（WiFi↔蜂窝、VPN）会触发。
+  #    enforce 时 UA/IP/ASN 不能三项全关。
   #    ipv4Prefix / ipv6Prefix：IP 网段容差，默认 24 / 48。
   #      0 = 整个地址族（最宽松），32/128 = 精确 IP（最严格）。
   #      metadata 缺失或 IP 解析失败时 fail-open（放行并记录）。
@@ -81,6 +85,7 @@ passChallenge:
     action: rechallenge
     checkUserAgent: true
     checkIP: true
+    checkASN: false
     ipv4Prefix: 24
     ipv6Prefix: 48
 

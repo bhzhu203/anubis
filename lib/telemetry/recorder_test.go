@@ -97,7 +97,7 @@ func TestRecorderCounters(t *testing.T) {
 	r.RecordChallengeLookup(req, "missing", store.ErrNotFound)
 	r.RecordDoubleSpend(req, "spent")
 	r.RecordRedirectReject(req, "invalid_redirect")
-	r.RecordBinding(req, "challenge", true, false, false, "", false)
+	r.RecordBinding(req, "challenge", true, false, true, false, "", false)
 
 	snap := r.Snapshot()
 	if snap.Totals.ChallengesIssued != 1 ||
@@ -106,6 +106,7 @@ func TestRecorderCounters(t *testing.T) {
 		snap.Totals.NotFound != 1 ||
 		snap.Totals.DoubleSpend != 1 ||
 		snap.Totals.BindingUserAgentMismatch != 1 ||
+		snap.Totals.BindingASNMismatch != 1 ||
 		snap.Totals.InvalidFormat != 1 ||
 		snap.Totals.ExtensionFailures != 1 ||
 		snap.Totals.RedirectRejects != 1 {
@@ -194,7 +195,7 @@ func TestRecorderDisabled(t *testing.T) {
 	r.RecordDoubleSpend(testRequest("192.0.2.1", "bot/1"), "id")
 	r.RecordStoreError(testRequest("192.0.2.1", "bot/1"), "id")
 	r.RecordRedirectReject(testRequest("192.0.2.1", "bot/1"), "invalid_redirect")
-	r.RecordBinding(testRequest("192.0.2.1", "bot/1"), "id", true, true, false, "", false)
+	r.RecordBinding(testRequest("192.0.2.1", "bot/1"), "id", true, true, false, false, "", false)
 
 	if snap := r.Snapshot(); snap.Enabled {
 		t.Fatal("nil recorder snapshot should be disabled")

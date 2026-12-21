@@ -36,6 +36,7 @@ type totals struct {
 	DoubleSpend              uint64
 	BindingUserAgentMismatch uint64
 	BindingIPMismatch        uint64
+	BindingASNMismatch       uint64
 	BindingMetadataMissing   uint64
 	InvalidFormat            uint64
 	MissingField             uint64
@@ -446,7 +447,7 @@ func (r *Recorder) RecordRedirectReject(rq *http.Request, reason string) {
 // RecordBinding records the result of a challenge binding check. Missing
 // metadata is recorded but never enforced by the caller; mismatches are
 // recorded with enforced set when the caller actually blocked the request.
-func (r *Recorder) RecordBinding(rq *http.Request, challengeID string, uaMismatch, ipMismatch, metadataMissing bool, skipReason string, enforced bool) {
+func (r *Recorder) RecordBinding(rq *http.Request, challengeID string, uaMismatch, ipMismatch, asnMismatch, metadataMissing bool, skipReason string, enforced bool) {
 	if !r.Enabled() {
 		return
 	}
@@ -470,7 +471,11 @@ func (r *Recorder) RecordBinding(rq *http.Request, challengeID string, uaMismatc
 		r.totals.BindingIPMismatch++
 	}
 
-	if uaMismatch || ipMismatch {
+	if asnMismatch {
+		r.totals.BindingASNMismatch++
+	}
+
+	if uaMismatch || ipMismatch || asnMismatch {
 		if st != nil {
 			st.BindingMismatch++
 		}
@@ -479,6 +484,9 @@ func (r *Recorder) RecordBinding(rq *http.Request, challengeID string, uaMismatc
 		}
 		if ipMismatch {
 			r.addEventLocked(p, "binding_mismatch", "binding_ip_mismatch", challengeID, enforced)
+		}
+		if asnMismatch {
+			r.addEventLocked(p, "binding_mismatch", "binding_asn_mismatch", challengeID, enforced)
 		}
 	}
 }
@@ -506,6 +514,7 @@ type Totals struct {
 	DoubleSpend              uint64 `json:"doubleSpend"`
 	BindingUserAgentMismatch uint64 `json:"bindingUserAgentMismatch"`
 	BindingIPMismatch        uint64 `json:"bindingIPMismatch"`
+	BindingASNMismatch       uint64 `json:"bindingASNMismatch"`
 	BindingMetadataMissing   uint64 `json:"bindingMetadataMissing"`
 	InvalidFormat            uint64 `json:"invalidFormat"`
 	MissingField             uint64 `json:"missingField"`
