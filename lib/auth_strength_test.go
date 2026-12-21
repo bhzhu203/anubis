@@ -1,9 +1,12 @@
 package lib
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -218,5 +221,65 @@ func TestRuleScopedCookiesReusePassByStrength(t *testing.T) {
 	resp, body = getWithCookies(t, cli, ts.URL+"/shop/rings", strong)
 	if resp.StatusCode != http.StatusOK || body != "upstream" {
 		t.Fatalf("pass with sufficient strength was not reused, got status %d body %q", resp.StatusCode, body)
+	}
+}
+
+func TestFindAuthorizingAuthCookieLogsRejection(t *testing.T) {
+	srv, _ := ruleScopedServer(t)
+	rule := ruleForPath(t, srv, "/shop/rings")
+
+	sign := func(claims jwt.MapClaims) string {
+		t.Helper()
+		token, err := srv.signJWT(claims, time.Minute)
+		if err != nil {
+			t.Fatalf("can't sign JWT: %v", err)
+		}
+		return token
+	}
+
+	tests := []struct {
+		name              string
+		restrictionHeader string
+		value             string
+		wantReason        string
+	}{
+		{
+			name:              "malformed token",
+			restrictionHeader: "X-Real-IP",
+			value:             "not-a-jwt",
+			wantReason:        "parse_error",
+		},
+		{
+			name:              "restriction mismatch",
+			restrictionHeader: "X-Real-IP",
+			value:             sign(jwt.MapClaims{"restriction": "other"}),
+			wantReason:        "restriction_mismatch",
+		},
+		{
+			name:       "rule mismatch",
+			value:      sign(jwt.MapClaims{"method": "metarefresh", "solvedDifficulty": 0}),
+			wantReason: "rule_mismatch",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			srv.opts.JWTRestrictionHeader = tt.restrictionHeader
+			srv.logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/shop/rings", nil)
+			req.Header.Set("X-Real-IP", "192.0.2.1")
+			req.AddCookie(&http.Cookie{Name: srv.authCookieName(rule), Value: tt.value})
+
+			if ckie, _ := srv.findAuthorizingAuthCookie(req, rule); ckie != nil {
+				t.Fatal("rejected cookie was accepted")
+			}
+
+			out := buf.String()
+			if !strings.Contains(out, "rejected auth cookie") || !strings.Contains(out, tt.wantReason) {
+				t.Fatalf("debug log does not contain %q:\n%s", tt.wantReason, out)
+			}
+		})
 	}
 }

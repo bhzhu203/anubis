@@ -3,6 +3,8 @@ package lib
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -142,7 +144,10 @@ func (s *Server) parseAuthCookie(ckie *http.Cookie) (jwt.MapClaims, error) {
 	}
 
 	token, err := jwt.ParseWithClaims(ckie.Value, jwt.MapClaims{}, s.getTokenKeyfunc(), jwt.WithExpirationRequired(), jwt.WithStrictDecoding())
-	if err != nil || !token.Valid {
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errAuthCookieNoClaims, err)
+	}
+	if !token.Valid {
 		return nil, errAuthCookieNoClaims
 	}
 
@@ -167,15 +172,34 @@ func (s *Server) findAuthorizingAuthCookie(r *http.Request, rule *policy.Bot) (*
 		restriction = internal.SHA256sum(r.Header.Get(s.opts.JWTRestrictionHeader))
 	}
 
+	var lg *slog.Logger
+	if s.logger != nil && s.logger.Enabled(r.Context(), slog.LevelDebug) {
+		lg = internal.GetRequestLogger(s.logger, r).With("rule", rule.Hash())
+	}
+
+	reject := func(ckie *http.Cookie, reason string, err error) {
+		if lg == nil {
+			return
+		}
+		attrs := []any{"cookie", ckie.Name, "reason", reason}
+		if err != nil {
+			attrs = append(attrs, "err", err)
+		}
+		lg.DebugContext(r.Context(), "rejected auth cookie", attrs...)
+	}
+
 	for _, ckie := range s.authCookieCandidates(r, rule) {
 		claims, err := s.parseAuthCookie(ckie)
 		if err != nil {
+			reject(ckie, "parse_error", err)
 			continue
 		}
 		if restriction != "" && claims["restriction"] != restriction {
+			reject(ckie, "restriction_mismatch", nil)
 			continue
 		}
 		if !claimsAuthorizeRule(claims, rule) {
+			reject(ckie, "rule_mismatch", nil)
 			continue
 		}
 		return ckie, claims
