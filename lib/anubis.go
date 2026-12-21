@@ -110,6 +110,7 @@ type Server struct {
 	opts                   Options
 	ed25519Priv            ed25519.PrivateKey
 	hs512Secret            []byte
+	escalations            *decaymap.Impl[string, int]
 }
 
 func (s *Server) getRequestLogger(r *http.Request) (*slog.Logger, *http.Request) {
@@ -233,6 +234,8 @@ func (s *Server) issueChallengeWithRedirect(ctx context.Context, r *http.Request
 			Algorithm:  config.DefaultAlgorithm,
 		}
 	}
+
+	rule = s.escalateChallengeRule(ctx, lg, r.Header.Get("User-Agent"), rule)
 
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -935,6 +938,10 @@ func (s *Server) PassChallenge(w http.ResponseWriter, r *http.Request) {
 					lg.DebugContext(r.Context(), "challenge binding mismatch (monitor)", "ua_mismatch", verdict.UAMismatch, "ip_mismatch", verdict.IPMismatch, "asn_mismatch", verdict.ASNMismatch, "skip_reason", verdict.SkipReason)
 				} else if enforced {
 					lg.InfoContext(r.Context(), "challenge binding mismatch (enforced)", "challenge", chall.ID, "ua_mismatch", verdict.UAMismatch, "ip_mismatch", verdict.IPMismatch, "asn_mismatch", verdict.ASNMismatch, "action", binding.GetAction())
+
+					if s.bindingEscalationEnabled() {
+						s.recordBindingViolation(r.Header.Get("User-Agent"))
+					}
 
 					chall.Spent = true
 					j := store.JSON[challenge.Challenge]{Underlying: s.store}

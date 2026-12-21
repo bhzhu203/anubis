@@ -16,6 +16,7 @@ import (
 
 	"github.com/TecharoHQ/anubis"
 	"github.com/TecharoHQ/anubis/data"
+	"github.com/TecharoHQ/anubis/decaymap"
 	"github.com/TecharoHQ/anubis/internal"
 	"github.com/TecharoHQ/anubis/internal/honeypot/naive"
 	"github.com/TecharoHQ/anubis/internal/ogtags"
@@ -184,6 +185,8 @@ func New(opts Options) (*Server, error) {
 		}),
 		store:  opts.Policy.Store,
 		logger: opts.Logger,
+
+		escalations: decaymap.New[string, int](),
 	}
 
 	mux := http.NewServeMux()

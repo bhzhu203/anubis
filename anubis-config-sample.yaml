@@ -77,6 +77,13 @@ passChallenge:
   #      0 = 整个地址族（最宽松），32/128 = 精确 IP（最严格）。
   #      metadata 缺失或 IP 解析失败时 fail-open（放行并记录）。
   #
+  #    escalateDifficulty（默认 false）：同一 UA 在 10 分钟窗口内第 2 次
+  #      被强制 rechallenge 起，后续签发的挑战难度逐步提高，上限 8。
+  #      仅在 mode=enforce 且 action=rechallenge 时生效，deny 不累计。
+  #    escalationMode（默认 increment）：
+  #      increment  每多一次违规，难度 +1
+  #      double     每多一次违规，难度 ×2
+  #
   #    注意：X-Real-IP 的可靠程度取决于反向代理是否覆盖该头；
   #    绑定不是认证，不能防“伪造 UA + 同网段代理”。
   # -------------------------------------------------------------------------
@@ -88,6 +95,8 @@ passChallenge:
     checkASN: false
     ipv4Prefix: 24
     ipv6Prefix: 48
+    escalateDifficulty: false
+    escalationMode: increment
 
 # ---------------------------------------------------------------------------
 # 3) JSON 全局监控（GET /telemetry，挂在现有 metrics 监听器上）

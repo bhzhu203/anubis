@@ -119,6 +119,25 @@ func TestPassChallengeConfigValid(t *testing.T) {
 			}},
 			err: ErrInvalidChallengeMismatchAction,
 		},
+		{
+			name: "double escalation mode",
+			cfg: &PassChallengeConfig{Binding: &ChallengeBindingConfig{
+				EscalationMode: ptr(ChallengeBindingEscalationModeDouble),
+			}},
+		},
+		{
+			name: "increment escalation mode",
+			cfg: &PassChallengeConfig{Binding: &ChallengeBindingConfig{
+				EscalationMode: ptr(ChallengeBindingEscalationModeIncrement),
+			}},
+		},
+		{
+			name: "invalid escalation mode",
+			cfg: &PassChallengeConfig{Binding: &ChallengeBindingConfig{
+				EscalationMode: ptr(ChallengeBindingEscalationMode("wat")),
+			}},
+			err: ErrInvalidChallengeBindingEscalationMode,
+		},
 	}
 
 	for _, tt := range tests {
@@ -197,15 +216,23 @@ func TestPassChallengeConfigDefaults(t *testing.T) {
 	if got := binding.GetIPv6Prefix(); got != 48 {
 		t.Fatalf("wanted 48, got %d", got)
 	}
+	if binding.GetEscalateDifficulty() {
+		t.Fatal("escalateDifficulty should default to false")
+	}
+	if got := binding.GetEscalationMode(); got != ChallengeBindingEscalationModeIncrement {
+		t.Fatalf("wanted increment, got %q", got)
+	}
 
 	binding = &ChallengeBindingConfig{
-		Mode:           ptr(ChallengeBindingModeEnforce),
-		Action:         ptr(ChallengeBindingActionDeny),
-		CheckUserAgent: ptr(false),
-		CheckIP:        ptr(true),
-		CheckASN:       ptr(true),
-		IPv4Prefix:     ptr(32),
-		IPv6Prefix:     ptr(128),
+		Mode:               ptr(ChallengeBindingModeEnforce),
+		Action:             ptr(ChallengeBindingActionDeny),
+		CheckUserAgent:     ptr(false),
+		CheckIP:            ptr(true),
+		CheckASN:           ptr(true),
+		IPv4Prefix:         ptr(32),
+		IPv6Prefix:         ptr(128),
+		EscalateDifficulty: ptr(true),
+		EscalationMode:     ptr(ChallengeBindingEscalationModeIncrement),
 	}
 	if got := binding.GetMode(); got != ChallengeBindingModeEnforce {
 		t.Fatalf("wanted enforce, got %q", got)
@@ -224,5 +251,11 @@ func TestPassChallengeConfigDefaults(t *testing.T) {
 	}
 	if got := binding.GetIPv6Prefix(); got != 128 {
 		t.Fatalf("wanted 128, got %d", got)
+	}
+	if !binding.GetEscalateDifficulty() {
+		t.Fatal("wanted escalateDifficulty enabled")
+	}
+	if got := binding.GetEscalationMode(); got != ChallengeBindingEscalationModeIncrement {
+		t.Fatalf("wanted increment, got %q", got)
 	}
 }

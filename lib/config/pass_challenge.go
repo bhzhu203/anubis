@@ -6,15 +6,16 @@ import (
 )
 
 var (
-	ErrInvalidPassChallengeConfig        = errors.New("config: invalid passChallenge configuration")
-	ErrInvalidChallengeStatus            = errors.New("config.PassChallenge: invalid invalidChallengeStatus")
-	ErrInvalidChallengeBindingMode       = errors.New("config.PassChallenge.Binding: invalid mode")
-	ErrInvalidChallengeBindingAction     = errors.New("config.PassChallenge.Binding: invalid action")
-	ErrInvalidChallengeBindingIPv4Prefix = errors.New("config.PassChallenge.Binding: ipv4Prefix must be between 0 and 32")
-	ErrInvalidChallengeBindingIPv6Prefix = errors.New("config.PassChallenge.Binding: ipv6Prefix must be between 0 and 128")
-	ErrInvalidChallengeBindingNoChecks   = errors.New("config.PassChallenge.Binding: at least one of checkUserAgent, checkIP, or checkASN must be enabled")
-	ErrInvalidChallengeBindingConfig     = errors.New("config.PassChallenge.Binding: invalid binding configuration")
-	ErrInvalidChallengeMismatchAction    = errors.New("config.PassChallenge.Mismatch: invalid action")
+	ErrInvalidPassChallengeConfig            = errors.New("config: invalid passChallenge configuration")
+	ErrInvalidChallengeStatus                = errors.New("config.PassChallenge: invalid invalidChallengeStatus")
+	ErrInvalidChallengeBindingMode           = errors.New("config.PassChallenge.Binding: invalid mode")
+	ErrInvalidChallengeBindingAction         = errors.New("config.PassChallenge.Binding: invalid action")
+	ErrInvalidChallengeBindingIPv4Prefix     = errors.New("config.PassChallenge.Binding: ipv4Prefix must be between 0 and 32")
+	ErrInvalidChallengeBindingIPv6Prefix     = errors.New("config.PassChallenge.Binding: ipv6Prefix must be between 0 and 128")
+	ErrInvalidChallengeBindingNoChecks       = errors.New("config.PassChallenge.Binding: at least one of checkUserAgent, checkIP, or checkASN must be enabled")
+	ErrInvalidChallengeBindingConfig         = errors.New("config.PassChallenge.Binding: invalid binding configuration")
+	ErrInvalidChallengeBindingEscalationMode = errors.New("config.PassChallenge.Binding: invalid escalationMode")
+	ErrInvalidChallengeMismatchAction        = errors.New("config.PassChallenge.Mismatch: invalid action")
 )
 
 type InvalidChallengeStatus int
@@ -53,6 +54,17 @@ const (
 	ChallengeBindingActionDeny        ChallengeBindingAction = "deny"
 )
 
+type ChallengeBindingEscalationMode string
+
+const (
+	// ChallengeBindingEscalationModeDouble multiplies the difficulty by two
+	// for every mismatch past the escalation threshold.
+	ChallengeBindingEscalationModeDouble ChallengeBindingEscalationMode = "double"
+	// ChallengeBindingEscalationModeIncrement adds one difficulty level for
+	// every mismatch past the escalation threshold. This is the default.
+	ChallengeBindingEscalationModeIncrement ChallengeBindingEscalationMode = "increment"
+)
+
 type PassChallengeConfig struct {
 	InvalidChallengeStatus InvalidChallengeStatus   `json:"invalidChallengeStatus,omitempty" yaml:"invalidChallengeStatus,omitempty"`
 	Binding                *ChallengeBindingConfig  `json:"binding,omitempty" yaml:"binding,omitempty"`
@@ -89,6 +101,14 @@ type ChallengeBindingConfig struct {
 	CheckASN       *bool                   `json:"checkASN,omitempty" yaml:"checkASN,omitempty"`
 	IPv4Prefix     *int                    `json:"ipv4Prefix,omitempty" yaml:"ipv4Prefix,omitempty"`
 	IPv6Prefix     *int                    `json:"ipv6Prefix,omitempty" yaml:"ipv6Prefix,omitempty"`
+	// EscalateDifficulty doubles the difficulty of replacement challenges for
+	// a client identity that keeps failing enforced binding checks. It only
+	// takes effect with mode=enforce and action=rechallenge.
+	EscalateDifficulty *bool `json:"escalateDifficulty,omitempty" yaml:"escalateDifficulty,omitempty"`
+	// EscalationMode selects how much each mismatch past the threshold raises
+	// the difficulty. The default (increment) adds one level, double
+	// multiplies by two. Both cap at the policy maximum.
+	EscalationMode *ChallengeBindingEscalationMode `json:"escalationMode,omitempty" yaml:"escalationMode,omitempty"`
 }
 
 func (c *PassChallengeConfig) Valid() error {
@@ -167,6 +187,14 @@ func (c *ChallengeBindingConfig) Valid() error {
 
 	if c.GetMode() != ChallengeBindingModeOff && !c.GetCheckUserAgent() && !c.GetCheckIP() && !c.GetCheckASN() {
 		errs = append(errs, ErrInvalidChallengeBindingNoChecks)
+	}
+
+	if c.EscalationMode != nil && *c.EscalationMode != "" {
+		switch *c.EscalationMode {
+		case ChallengeBindingEscalationModeDouble, ChallengeBindingEscalationModeIncrement:
+		default:
+			errs = append(errs, fmt.Errorf("%w: %q", ErrInvalidChallengeBindingEscalationMode, *c.EscalationMode))
+		}
 	}
 
 	if len(errs) != 0 {
@@ -257,6 +285,25 @@ func (b *ChallengeBindingConfig) GetCheckASN() bool {
 		return false
 	}
 	return *b.CheckASN
+}
+
+// GetEscalateDifficulty reports whether enforced binding mismatches should
+// raise the difficulty of replacement challenges. The default (false) keeps
+// the base policy difficulty.
+func (b *ChallengeBindingConfig) GetEscalateDifficulty() bool {
+	if b == nil || b.EscalateDifficulty == nil {
+		return false
+	}
+	return *b.EscalateDifficulty
+}
+
+// GetEscalationMode returns how each mismatch past the threshold raises the
+// difficulty. The default (increment) adds one difficulty level.
+func (b *ChallengeBindingConfig) GetEscalationMode() ChallengeBindingEscalationMode {
+	if b == nil || b.EscalationMode == nil || *b.EscalationMode == "" {
+		return ChallengeBindingEscalationModeIncrement
+	}
+	return *b.EscalationMode
 }
 
 func (b *ChallengeBindingConfig) GetIPv4Prefix() int {
