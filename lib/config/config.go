@@ -288,6 +288,7 @@ func validateRemoteAddressesURL(raw string) error {
 type ChallengeRules struct {
 	Algorithm        string   `json:"algorithm,omitempty" yaml:"algorithm,omitempty"`
 	Difficulty       int      `json:"difficulty,omitempty" yaml:"difficulty,omitempty"`
+	CountdownSeconds *int     `json:"countdown_seconds,omitempty" yaml:"countdown_seconds,omitempty"`
 	ReportAs         int      `json:"report_as,omitempty" yaml:"report_as,omitempty"`
 	Extensions       []string `json:"extensions,omitempty" yaml:"extensions,omitempty"`
 	CookieExpiration string   `json:"cookieExpiration,omitempty" yaml:"cookieExpiration,omitempty"`
@@ -301,6 +302,8 @@ var (
 	ErrChallengeExtensionEmpty    = errors.New("config.ChallengeRules: extension name must not be empty")
 	ErrChallengeExtensionRepeated = errors.New("config.ChallengeRules: extension name was repeated")
 	ErrChallengeCookieExpiration  = errors.New("config.ChallengeRules: cookieExpiration must be a positive duration such as 90m or 24h")
+	ErrChallengeCountdownTooLow   = errors.New("config.ChallengeRules: countdown_seconds is too low (must be >= 1)")
+	ErrChallengeCountdownTooHigh  = errors.New("config.ChallengeRules: countdown_seconds is too high (must be <= 60)")
 )
 
 func (cr ChallengeRules) Valid() error {
@@ -316,6 +319,15 @@ func (cr ChallengeRules) Valid() error {
 
 	if cr.Difficulty > 64 {
 		errs = append(errs, fmt.Errorf("%w, got: %d", ErrChallengeDifficultyTooHigh, cr.Difficulty))
+	}
+
+	if cr.CountdownSeconds != nil {
+		if *cr.CountdownSeconds < 1 {
+			errs = append(errs, fmt.Errorf("%w, got: %d", ErrChallengeCountdownTooLow, *cr.CountdownSeconds))
+		}
+		if *cr.CountdownSeconds > 60 {
+			errs = append(errs, fmt.Errorf("%w, got: %d", ErrChallengeCountdownTooHigh, *cr.CountdownSeconds))
+		}
 	}
 
 	if cr.CookieExpiration != "" {

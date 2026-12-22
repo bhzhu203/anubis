@@ -1,0 +1,361 @@
+package interactive
+
+import (
+	"github.com/TecharoHQ/anubis/lib/localization"
+)
+
+templ page(cfg PageConfig, loc *localization.SimpleLocalizer) {
+	<style>
+		.interactive-challenge {
+			width: 100%;
+		}
+
+		.interactive-status {
+			min-height: 1.5em;
+			max-width: 24rem;
+			margin: 0.75rem auto 0;
+			font-size: 1.05rem;
+			line-height: 1.45;
+		}
+
+		.interactive-stage {
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			justify-content: center;
+			gap: 1rem;
+			width: 100%;
+			margin: 1rem auto 1.5rem;
+		}
+
+		.interactive-grid {
+			display: grid;
+			grid-template-columns: repeat(3, 4.5rem);
+			grid-auto-rows: 4.5rem;
+			gap: 0.5rem;
+			touch-action: none;
+			user-select: none;
+			-webkit-user-select: none;
+			transition: filter 180ms ease-in, opacity 180ms ease-in, transform 180ms ease-in;
+		}
+
+		.interactive-grid.frozen {
+			filter: blur(5px);
+			opacity: 0.55;
+			pointer-events: none;
+			transform: scale(0.97);
+		}
+
+		.interactive-cell {
+			position: relative;
+			width: 100%;
+			height: 100%;
+			padding: 0;
+			border: 2px solid var(--link-foreground, #b16286);
+			border-radius: 0.75rem;
+			background: transparent;
+			color: inherit;
+			font: inherit;
+			cursor: pointer;
+			touch-action: manipulation;
+			-webkit-tap-highlight-color: transparent;
+			transition: background-color 120ms ease-in, transform 120ms ease-in, box-shadow 120ms ease-in;
+		}
+
+		.interactive-cell:focus-visible {
+			outline: 3px solid var(--link-foreground, #b16286);
+			outline-offset: 2px;
+		}
+
+		.interactive-cell.target {
+			background: var(--link-foreground, #b16286);
+			animation: interactive-pulse 1.1s ease-in-out infinite;
+			box-shadow: 0 0 0 4px rgba(177, 98, 134, 0.25);
+		}
+
+		.interactive-cell.selected {
+			background: var(--link-foreground, #b16286);
+			color: #fff;
+			box-shadow: inset 0 0 0 3px #fff;
+			animation: none;
+		}
+
+		.interactive-cell.wrong {
+			border-color: #c01c28;
+			background: #c01c28;
+			animation: none;
+		}
+
+		.interactive-countdown {
+			width: min(16rem, 80vw);
+			height: 0.55rem;
+			overflow: hidden;
+			border-radius: 999px;
+			background: rgba(177, 98, 134, 0.2);
+		}
+
+		.interactive-countdown-fill {
+			width: 100%;
+			height: 100%;
+			background: var(--link-foreground, #b16286);
+			transform-origin: left center;
+		}
+
+		.interactive-click-area {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			width: min(14rem, 75vw);
+			height: min(14rem, 75vw);
+			border: 4px solid var(--link-foreground, #b16286);
+			border-radius: 50%;
+			cursor: pointer;
+			user-select: none;
+			-webkit-user-select: none;
+			-webkit-tap-highlight-color: transparent;
+			animation: interactive-pulse 1.6s ease-in-out infinite;
+		}
+
+		.interactive-click-area:focus-visible {
+			outline: 3px solid var(--link-foreground, #b16286);
+			outline-offset: 4px;
+		}
+
+		.interactive-click-label {
+			padding: 0 1rem;
+			font-size: 1.1rem;
+			font-weight: 600;
+			text-align: center;
+		}
+
+		.interactive-press-wrap {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+		}
+
+		.interactive-press-target {
+			position: relative;
+			width: min(12rem, 64vw);
+			height: min(12rem, 64vw);
+			border-radius: 50%;
+			cursor: pointer;
+			outline: none;
+			touch-action: none;
+			user-select: none;
+			-webkit-user-select: none;
+			-webkit-touch-callout: none;
+			-webkit-tap-highlight-color: transparent;
+			transition: transform 120ms ease-in;
+		}
+
+		.interactive-press-target:focus-visible {
+			box-shadow: 0 0 0 4px rgba(177, 98, 134, 0.45);
+		}
+
+		.interactive-press-target.holding {
+			transform: scale(0.98);
+		}
+
+		.interactive-press-svg {
+			display: block;
+			width: 100%;
+			height: 100%;
+		}
+
+		.interactive-press-track {
+			fill: none;
+			stroke: rgba(177, 98, 134, 0.25);
+			stroke-width: 10;
+		}
+
+		.interactive-press-progress {
+			fill: none;
+			stroke: var(--link-foreground, #b16286);
+			stroke-width: 10;
+			stroke-linecap: round;
+			transform: rotate(-90deg);
+			transform-origin: 50% 50%;
+		}
+
+		.interactive-slide-countdown {
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			gap: 0.35rem;
+		}
+
+		.interactive-slide-timer {
+			font-size: 0.95rem;
+			font-weight: 600;
+			font-variant-numeric: tabular-nums;
+			color: var(--link-foreground, #b16286);
+		}
+
+		.interactive-slide-wrap {
+			position: relative;
+			box-sizing: border-box;
+			width: min(22rem, 86vw);
+			aspect-ratio: 4 / 3;
+			overflow: hidden;
+			border: 2px solid rgba(177, 98, 134, 0.35);
+			border-radius: 1rem;
+			background: rgba(177, 98, 134, 0.05);
+			transition: filter 180ms ease-in, opacity 180ms ease-in, transform 180ms ease-in;
+		}
+
+		.interactive-slide-wrap.failed {
+			border-color: #c01c28;
+			box-shadow: 0 0 0 3px rgba(192, 28, 40, 0.15);
+		}
+
+		.interactive-slide-wrap.frozen {
+			filter: blur(5px);
+			opacity: 0.55;
+			pointer-events: none;
+			transform: scale(0.97);
+		}
+
+		.interactive-slide-svg {
+			display: block;
+			width: 100%;
+			height: 100%;
+			cursor: pointer;
+			touch-action: none;
+			user-select: none;
+			-webkit-user-select: none;
+			-webkit-touch-callout: none;
+			-webkit-tap-highlight-color: transparent;
+		}
+
+		.interactive-slide-wrap.dragging .interactive-slide-svg {
+			cursor: grabbing;
+		}
+
+		.interactive-slide-corridor {
+			fill: none;
+			stroke: rgba(177, 98, 134, 0.24);
+			stroke-width: 52;
+			stroke-linecap: round;
+			stroke-linejoin: round;
+		}
+
+		.interactive-slide-guide {
+			fill: none;
+			stroke: rgba(177, 98, 134, 0.55);
+			stroke-width: 3;
+			stroke-linecap: round;
+			stroke-linejoin: round;
+			stroke-dasharray: 3 9;
+		}
+
+		.interactive-slide-progress {
+			fill: none;
+			stroke: var(--link-foreground, #b16286);
+			stroke-width: 6;
+			stroke-linecap: round;
+			stroke-linejoin: round;
+		}
+
+		.interactive-slide-start-ring,
+		.interactive-slide-end-ring {
+			fill: none;
+			stroke: var(--link-foreground, #b16286);
+			stroke-width: 3;
+		}
+
+		.interactive-slide-end-ring {
+			stroke-dasharray: 4 4;
+		}
+
+		.interactive-slide-start-ring {
+			animation: interactive-slide-pulse 1.4s ease-in-out infinite;
+		}
+
+		.interactive-slide-wrap.dragging .interactive-slide-start-ring {
+			animation: none;
+		}
+
+		.interactive-slide-start-dot {
+			fill: var(--link-foreground, #b16286);
+		}
+
+		.interactive-slide-end-dot {
+			fill: #fff;
+			stroke: var(--link-foreground, #b16286);
+			stroke-width: 3;
+		}
+
+		.interactive-slide-wrap.at-end .interactive-slide-end-ring {
+			stroke-width: 6;
+			fill: rgba(177, 98, 134, 0.2);
+		}
+
+		.interactive-slide-pointer {
+			fill: #fff;
+			stroke: var(--link-foreground, #b16286);
+			stroke-width: 3;
+			opacity: 0;
+			pointer-events: none;
+		}
+
+		.interactive-slide-wrap.dragging .interactive-slide-pointer {
+			opacity: 1;
+		}
+
+		@keyframes interactive-slide-pulse {
+			0%,
+			100% {
+				stroke-opacity: 1;
+				stroke-width: 3;
+			}
+			50% {
+				stroke-opacity: 0.35;
+				stroke-width: 6;
+			}
+		}
+
+		@keyframes interactive-pulse {
+			0%,
+			100% {
+				transform: scale(1);
+				box-shadow: 0 0 0 0 rgba(177, 98, 134, 0.35);
+			}
+			50% {
+				transform: scale(1.04);
+				box-shadow: 0 0 0 10px rgba(177, 98, 134, 0.05);
+			}
+		}
+
+		@media (max-width: 380px) {
+			.interactive-grid {
+				grid-template-columns: repeat(3, 3.6rem);
+				grid-auto-rows: 3.6rem;
+				gap: 0.4rem;
+			}
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			.interactive-cell.target,
+			.interactive-click-area,
+			.interactive-slide-start-ring {
+				animation: none;
+			}
+
+			.interactive-cell,
+			.interactive-grid,
+			.interactive-press-target {
+				transition: none;
+			}
+		}
+	</style>
+	<div class="centered-div interactive-challenge" id="interactive-root">
+		<p id="interactive-status" class="interactive-status" role="status" aria-live="polite">{ loc.T("loading") }</p>
+		<div id="interactive-stage" class="interactive-stage"></div>
+		@templ.JSONScript("anubis_interactive", cfg)
+		@templ.ComponentFunc(renderAppJS)
+		<noscript>
+			<p>{ loc.T("javascript_required") }</p>
+		</noscript>
+	</div>
+}

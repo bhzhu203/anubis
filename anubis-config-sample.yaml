@@ -1,8 +1,53 @@
-# Anubis 配置样例：PassChallenge 失败状态 / UA-IP 绑定 / 规则级 cookie / JSON 监控 / WASM 挑战算法 / 规则级有效期 / 按域名 mascot 动画
+# Anubis 配置样例：PassChallenge 失败状态 / UA-IP 绑定 / 规则级 cookie / JSON 监控 / WASM 挑战算法 / 规则级有效期 / 按域名 mascot 动画 / 交互式挑战
 # 各项能力全部可选，缺省值 = 上游原始行为。
 # 启动：anubis --policy-fname anubis-config-sample.yaml
 
 bots:
+  # 交互式挑战演示：仅命中 /interactive-demo/... 路径，不影响其它路径。
+  # 六个规则需放在 generic-browser 之前（bot 规则第一条终态命中即返回）。
+  - name: demo-interactive-click
+    action: CHALLENGE
+    path_regex: '^/interactive-demo/click(?:/|$)'
+    challenge:
+      algorithm: click
+      difficulty: 2
+
+  - name: demo-interactive-grid
+    action: CHALLENGE
+    path_regex: '^/interactive-demo/grid(?:/|$)'
+    challenge:
+      algorithm: grid
+      difficulty: 3
+
+  - name: demo-interactive-grid-dynamic
+    action: CHALLENGE
+    path_regex: '^/interactive-demo/grid-dynamic(?:/|$)'
+    challenge:
+      algorithm: grid-dynamic
+      difficulty: 3
+
+  - name: demo-interactive-long-press
+    action: CHALLENGE
+    path_regex: '^/interactive-demo/long-press(?:/|$)'
+    challenge:
+      algorithm: long-press
+      difficulty: 3
+
+  - name: demo-interactive-slide
+    action: CHALLENGE
+    path_regex: '^/interactive-demo/slide(?:/|$)'
+    challenge:
+      algorithm: slide
+      difficulty: 3
+
+  - name: demo-interactive-slide-dynamic
+    action: CHALLENGE
+    path_regex: '^/interactive-demo/slide-dynamic(?:/|$)'
+    challenge:
+      algorithm: slide-dynamic
+      difficulty: 3
+      countdown_seconds: 10
+
   - name: generic-browser
     action: CHALLENGE
     user_agent_regex: Mozilla
@@ -384,4 +429,66 @@ errorLog:
 #          challenge:
 #            algorithm: fast
 #            difficulty: 2
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# 9) 交互式人机挑战（可选；轻量互动验证）
+#
+#    页面兼容 PC / 移动端，自动跟随 Accept-Language，缺少文案时回退英文
+#    （已补充 zh-CN / zh-TW 文案）。属于弱人机校验，适合改善体验、增加
+#    真人感或作为风控信号，不应替代 hashx/argon2id 等强 PoW 或访问控制。
+#
+#    可用 algorithm：
+#      click         点击页面任意位置即可通过；不依赖 difficulty
+#      grid          3×3 网格随机亮起若干方块，点击全部目标（顺序不限），
+#                    点错会提示并重置
+#      grid-dynamic  3×3 网格逐个亮起目标，需在每次倒计时内按顺序点击
+#                    （默认 6 秒，可用 countdown_seconds 覆盖），
+#                    点错或超时自动重来（超时后模糊冻结 2 秒）
+#      long-press    长按圆形跑满进度环；提前松手会提示并重置
+#      slide         单次连续按压，从发光起点沿随机曲线滑到终点后松开；
+#                    服务端会校验起终点、轨迹走廊、连续性与耗时
+#      slide-dynamic slide 的倒计时增强版：页面显示倒计时条与秒数
+#                    （默认 10 秒，可用 countdown_seconds 覆盖），
+#                    需在倒计时内完成滑轨（超时模糊冻结 2 秒后刷新获取新路径）；
+#                    服务端额外校验轨迹耗时与挑战有效期，路径与 slide 独立派生
+#
+#    difficulty 语义：
+#      grid / grid-dynamic  目标数量 = clamp(difficulty, 1, 5)（最多 5 个）
+#      long-press           长按时长 = 1000 + clamp(difficulty, 0, 8)*150
+#                           + 随机抖动 0..599 ms，封顶 5000 ms
+#      slide                曲线弯曲幅度 = 46 + clamp(difficulty, 0, 5)*5
+#      slide-dynamic        同 slide（倒计时默认 10 秒）
+#      click                无难度差异
+#
+#    规则级倒计时（可选，仅作用于带倒计时的交互挑战）：
+#      countdown_seconds    取值 1–60 秒；grid-dynamic 默认 6 秒，
+#                           slide-dynamic 默认 10 秒
+#
+#    示例（本文件顶部的 demo-interactive-* 规则已按路径启用演示，可直接访问
+#    /interactive-demo/click、/interactive-demo/grid、
+#    /interactive-demo/grid-dynamic、/interactive-demo/long-press、
+#    /interactive-demo/slide、/interactive-demo/slide-dynamic 体验）：
+#
+#      - name: my-interactive-grid
+#        action: CHALLENGE
+#        path_regex: '^/login(?:/|$)'
+#        challenge:
+#          algorithm: grid
+#          difficulty: 3
+#
+#      - name: my-interactive-long-press
+#        action: CHALLENGE
+#        path_regex: '^/checkout(?:/|$)'
+#        challenge:
+#          algorithm: long-press
+#          difficulty: 4
+#
+#      - name: my-interactive-slide-dynamic
+#        action: CHALLENGE
+#        path_regex: '^/verify(?:/|$)'
+#        challenge:
+#          algorithm: slide-dynamic
+#          difficulty: 3
+#          countdown_seconds: 10
 # ---------------------------------------------------------------------------

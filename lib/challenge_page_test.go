@@ -17,13 +17,19 @@ import (
 // main.mjs when it fails to load.
 func TestChallengePagesHaveScriptWatchdog(t *testing.T) {
 	needsWatchdog := map[string]bool{
-		"argon2id":    true,
-		"fast":        true,
-		"hashx":       true,
-		"metarefresh": false,
-		"preact":      false,
-		"sha256":      true,
-		"slow":        true,
+		"argon2id":      true,
+		"click":         false,
+		"fast":          true,
+		"grid":          false,
+		"grid-dynamic":  false,
+		"hashx":         true,
+		"long-press":    false,
+		"metarefresh":   false,
+		"preact":        false,
+		"sha256":        true,
+		"slide":         false,
+		"slide-dynamic": false,
+		"slow":          true,
 	}
 
 	methods := challenge.Methods()
