@@ -38,6 +38,7 @@ const (
 	modeLongPress    = "long-press"
 	modeSlide        = "slide"
 	modeSlideDynamic = "slide-dynamic"
+	modeRandom       = "random"
 
 	gridSize                       = 3
 	maxGridTargets                 = 5
@@ -75,6 +76,7 @@ func init() {
 	challenge.Register(modeLongPress, &impl{mode: modeLongPress})
 	challenge.Register(modeSlide, &impl{mode: modeSlide})
 	challenge.Register(modeSlideDynamic, &impl{mode: modeSlideDynamic})
+	challenge.Register(modeRandom, &impl{mode: modeRandom})
 }
 
 type impl struct {
@@ -100,18 +102,19 @@ type slidePoint struct {
 }
 
 type PageConfig struct {
-	Mode          string            `json:"mode"`
-	ChallengeID   string            `json:"challengeId"`
-	PassURL       string            `json:"passUrl"`
-	GridSize      int               `json:"gridSize,omitempty"`
-	Targets       []int             `json:"targets,omitempty"`
-	CountdownMS   int               `json:"countdownMs,omitempty"`
-	DurationMS    int               `json:"durationMs,omitempty"`
-	ResponseToken string            `json:"responseToken,omitempty"`
-	ViewWidth     int               `json:"viewWidth,omitempty"`
-	ViewHeight    int               `json:"viewHeight,omitempty"`
-	Path          []slidePoint      `json:"path,omitempty"`
-	Strings       map[string]string `json:"strings"`
+	Mode               string            `json:"mode"`
+	ChallengeID        string            `json:"challengeId"`
+	PassURL            string            `json:"passUrl"`
+	GridSize           int               `json:"gridSize,omitempty"`
+	Targets            []int             `json:"targets,omitempty"`
+	CountdownMS        int               `json:"countdownMs,omitempty"`
+	RandomizeOnFailure bool              `json:"randomizeOnFailure,omitempty"`
+	DurationMS         int               `json:"durationMs,omitempty"`
+	ResponseToken      string            `json:"responseToken,omitempty"`
+	ViewWidth          int               `json:"viewWidth,omitempty"`
+	ViewHeight         int               `json:"viewHeight,omitempty"`
+	Path               []slidePoint      `json:"path,omitempty"`
+	Strings            map[string]string `json:"strings"`
 }
 
 func localizedStrings(loc *localization.SimpleLocalizer) map[string]string {
@@ -159,15 +162,21 @@ func (i *impl) Issue(w http.ResponseWriter, r *http.Request, lg *slog.Logger, in
 	}
 
 	difficulty := in.Rule.Challenge.Difficulty
-	loc := localization.GetLocalizer(r)
-	cfg := PageConfig{
-		Mode:        i.mode,
-		ChallengeID: in.Challenge.ID,
-		PassURL:     u.String(),
-		Strings:     localizedStrings(loc),
+	actualMode := i.mode
+	if actualMode == modeRandom {
+		actualMode = randomInteractiveMode(seed, in.Rule.Challenge.RandomModes)
 	}
 
-	switch i.mode {
+	loc := localization.GetLocalizer(r)
+	cfg := PageConfig{
+		Mode:               actualMode,
+		ChallengeID:        in.Challenge.ID,
+		PassURL:            u.String(),
+		RandomizeOnFailure: i.mode == modeRandom,
+		Strings:            localizedStrings(loc),
+	}
+
+	switch actualMode {
 	case modeClick:
 		cfg.ResponseToken = clickToken(seed)
 	case modeGrid:
@@ -189,7 +198,7 @@ func (i *impl) Issue(w http.ResponseWriter, r *http.Request, lg *slog.Logger, in
 		cfg.Path = slideDynamicPath(seed, difficulty)
 		cfg.CountdownMS = configuredCountdownMS(in.Rule.Challenge.CountdownSeconds, slideDynamicDefaultCountdownMS)
 	default:
-		return nil, fmt.Errorf("unknown interactive challenge mode: %q", i.mode)
+		return nil, fmt.Errorf("unknown interactive challenge mode: %q", actualMode)
 	}
 
 	return page(cfg, loc), nil
@@ -211,7 +220,12 @@ func (i *impl) Validate(r *http.Request, lg *slog.Logger, in *challenge.Validate
 		elapsed = 0
 	}
 
-	switch i.mode {
+	actualMode := i.mode
+	if actualMode == modeRandom {
+		actualMode = randomInteractiveMode(seed, in.Rule.Challenge.RandomModes)
+	}
+
+	switch actualMode {
 	case modeClick:
 		if elapsed < clickMinElapsed {
 			return challenge.NewError("validate", "insufficient time", fmt.Errorf("%w: challenge solved too quickly", challenge.ErrFailed))
@@ -286,7 +300,7 @@ func (i *impl) Validate(r *http.Request, lg *slog.Logger, in *challenge.Validate
 		return validateSlide(r, seed, difficulty, elapsed, slideDynamicPath(seed, difficulty), configuredCountdownMS(in.Rule.Challenge.CountdownSeconds, slideDynamicDefaultCountdownMS))
 
 	default:
-		return challenge.NewError("validate", "invalid input", fmt.Errorf("%w: unknown mode %q", challenge.ErrInvalidInput, i.mode))
+		return challenge.NewError("validate", "invalid input", fmt.Errorf("%w: unknown mode %q", challenge.ErrInvalidInput, actualMode))
 	}
 }
 
@@ -389,6 +403,36 @@ func clickToken(seed []byte) string {
 	h.Write([]byte(":click"))
 	sum := h.Sum(nil)
 	return hex.EncodeToString(sum[:16])
+}
+
+var randomInteractiveModes = []string{
+	modeClick,
+	modeGrid,
+	modeGridDynamic,
+	modeLongPress,
+	modeSlide,
+	modeSlideDynamic,
+}
+
+func randomModeCandidates(configured []string) []string {
+	if len(configured) == 0 {
+		return randomInteractiveModes
+	}
+	out := make([]string, 0, len(configured))
+	for _, mode := range configured {
+		if slices.Contains(randomInteractiveModes, mode) && !slices.Contains(out, mode) {
+			out = append(out, mode)
+		}
+	}
+	if len(out) == 0 {
+		return randomInteractiveModes
+	}
+	return out
+}
+
+func randomInteractiveMode(seed []byte, configured []string) string {
+	candidates := randomModeCandidates(configured)
+	return candidates[newDeterministicRand(seed, "random-mode").intn(len(candidates))]
 }
 
 func slidePath(seed []byte, difficulty int) []slidePoint {

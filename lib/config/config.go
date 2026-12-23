@@ -289,6 +289,7 @@ type ChallengeRules struct {
 	Algorithm        string   `json:"algorithm,omitempty" yaml:"algorithm,omitempty"`
 	Difficulty       int      `json:"difficulty,omitempty" yaml:"difficulty,omitempty"`
 	CountdownSeconds *int     `json:"countdown_seconds,omitempty" yaml:"countdown_seconds,omitempty"`
+	RandomModes      []string `json:"random_modes,omitempty" yaml:"random_modes,omitempty"`
 	ReportAs         int      `json:"report_as,omitempty" yaml:"report_as,omitempty"`
 	Extensions       []string `json:"extensions,omitempty" yaml:"extensions,omitempty"`
 	CookieExpiration string   `json:"cookieExpiration,omitempty" yaml:"cookieExpiration,omitempty"`
@@ -304,6 +305,9 @@ var (
 	ErrChallengeCookieExpiration  = errors.New("config.ChallengeRules: cookieExpiration must be a positive duration such as 90m or 24h")
 	ErrChallengeCountdownTooLow   = errors.New("config.ChallengeRules: countdown_seconds is too low (must be >= 1)")
 	ErrChallengeCountdownTooHigh  = errors.New("config.ChallengeRules: countdown_seconds is too high (must be <= 60)")
+	ErrChallengeRandomModeEmpty   = errors.New("config.ChallengeRules: random_modes entry must not be empty")
+	ErrChallengeRandomModeUnknown = errors.New("config.ChallengeRules: unknown random_modes entry (allowed: click, grid, grid-dynamic, long-press, slide, slide-dynamic)")
+	ErrChallengeRandomModeRepeat  = errors.New("config.ChallengeRules: random_modes entry was repeated")
 )
 
 func (cr ChallengeRules) Valid() error {
@@ -336,6 +340,22 @@ func (cr ChallengeRules) Valid() error {
 		}
 	}
 
+	if len(cr.RandomModes) != 0 {
+		seen := make(map[string]struct{}, len(cr.RandomModes))
+		for _, mode := range cr.RandomModes {
+			_, repeated := seen[mode]
+			switch {
+			case mode == "":
+				errs = append(errs, ErrChallengeRandomModeEmpty)
+			case repeated:
+				errs = append(errs, fmt.Errorf("%w: %q", ErrChallengeRandomModeRepeat, mode))
+			case !validRandomChallengeMode(mode):
+				errs = append(errs, fmt.Errorf("%w: %q", ErrChallengeRandomModeUnknown, mode))
+			}
+			seen[mode] = struct{}{}
+		}
+	}
+
 	if len(cr.Extensions) != 0 {
 		seen := make(map[string]struct{}, len(cr.Extensions))
 		for _, name := range cr.Extensions {
@@ -355,6 +375,15 @@ func (cr ChallengeRules) Valid() error {
 	}
 
 	return nil
+}
+
+func validRandomChallengeMode(mode string) bool {
+	switch mode {
+	case "click", "grid", "grid-dynamic", "long-press", "slide", "slide-dynamic":
+		return true
+	default:
+		return false
+	}
 }
 
 // GetCookieExpiration returns the authorization cookie lifetime for this

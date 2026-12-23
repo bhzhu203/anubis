@@ -26,6 +26,7 @@ func TestChallengePagesHaveScriptWatchdog(t *testing.T) {
 		"long-press":    false,
 		"metarefresh":   false,
 		"preact":        false,
+		"random":        false,
 		"sha256":        true,
 		"slide":         false,
 		"slide-dynamic": false,

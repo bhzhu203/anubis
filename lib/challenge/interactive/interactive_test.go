@@ -587,3 +587,196 @@ func TestIssueRendersConfiguredCountdown(t *testing.T) {
 		})
 	}
 }
+
+func TestRandomModeCandidates(t *testing.T) {
+	tests := []struct {
+		name       string
+		configured []string
+		want       []string
+	}{
+		{name: "default includes all interactive modes", configured: nil, want: randomInteractiveModes},
+		{name: "empty list uses defaults", configured: []string{}, want: randomInteractiveModes},
+		{name: "configured subset preserved", configured: []string{modeSlide, modeClick}, want: []string{modeSlide, modeClick}},
+		{name: "single mode", configured: []string{modeGridDynamic}, want: []string{modeGridDynamic}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := randomModeCandidates(tt.configured)
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("randomModeCandidates(%v) = %v, want %v", tt.configured, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRandomInteractiveModeDeterministic(t *testing.T) {
+	configured := []string{modeClick, modeGrid, modeLongPress}
+	seed := testSeed()
+
+	first := randomInteractiveMode(seed, configured)
+	again := randomInteractiveMode(append([]byte(nil), seed...), configured)
+	if first != again {
+		t.Fatalf("random selection is not deterministic: %q != %q", first, again)
+	}
+	if !slices.Contains(configured, first) {
+		t.Fatalf("selected mode %q is not in configured set %v", first, configured)
+	}
+
+	counts := make(map[string]int, len(configured))
+	for i := 0; i < 64; i++ {
+		selected := randomInteractiveMode([]byte(fmt.Sprintf("seed-%d", i)), configured)
+		if !slices.Contains(configured, selected) {
+			t.Fatalf("seed %d selected unconfigured mode %q", i, selected)
+		}
+		counts[selected]++
+	}
+	for _, mode := range configured {
+		if counts[mode] == 0 {
+			t.Errorf("mode %q was never selected across test seeds", mode)
+		}
+	}
+}
+
+func TestIssueRandomMode(t *testing.T) {
+	seed := testSeed()
+	tests := []struct {
+		name            string
+		modes           []string
+		seconds         *int
+		wantMode        string
+		wantCountdownMS string
+		wantNotRendered string
+	}{
+		{
+			name:     "default all modes",
+			wantMode: randomInteractiveMode(seed, nil),
+		},
+		{name: "configured click", modes: []string{modeClick}, wantMode: modeClick},
+		{name: "configured grid", modes: []string{modeGrid}, wantMode: modeGrid},
+		{name: "configured grid-dynamic default countdown", modes: []string{modeGridDynamic}, wantMode: modeGridDynamic, wantCountdownMS: `"countdownMs":6000`},
+		{name: "configured grid-dynamic custom countdown", modes: []string{modeGridDynamic}, seconds: intPtr(8), wantMode: modeGridDynamic, wantCountdownMS: `"countdownMs":8000`},
+		{name: "configured long-press", modes: []string{modeLongPress}, wantMode: modeLongPress},
+		{name: "configured slide", modes: []string{modeSlide}, wantMode: modeSlide, wantNotRendered: `"countdownMs"`},
+		{name: "configured slide-dynamic default countdown", modes: []string{modeSlideDynamic}, wantMode: modeSlideDynamic, wantCountdownMS: `"countdownMs":10000`},
+		{name: "configured slide-dynamic custom countdown", modes: []string{modeSlideDynamic}, seconds: intPtr(12), wantMode: modeSlideDynamic, wantCountdownMS: `"countdownMs":12000`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rule := testRule(modeRandom, 4)
+			rule.Challenge.RandomModes = tt.modes
+			rule.Challenge.CountdownSeconds = tt.seconds
+			r := httptest.NewRequest("GET", "https://example.com/private", nil)
+			in := &challenge.IssueInput{
+				Rule: rule,
+				Challenge: &challenge.Challenge{
+					ID:         "test-challenge-id",
+					Method:     modeRandom,
+					RandomData: hex.EncodeToString(seed),
+					IssuedAt:   time.Now(),
+				},
+			}
+
+			component, err := (&impl{mode: modeRandom}).Issue(httptest.NewRecorder(), r, slog.With(), in)
+			if err != nil {
+				t.Fatalf("Issue() error = %v", err)
+			}
+			var sb strings.Builder
+			if err := component.Render(context.Background(), &sb); err != nil {
+				t.Fatalf("Render() error = %v", err)
+			}
+			out := sb.String()
+			for _, marker := range []string{
+				`"mode":"` + tt.wantMode + `"`,
+				`"randomizeOnFailure":true`,
+			} {
+				if !strings.Contains(out, marker) {
+					t.Errorf("rendered page does not contain %q", marker)
+				}
+			}
+			if strings.Contains(out, `"mode":"random"`) {
+				t.Errorf("random page should render the selected concrete mode")
+			}
+			if tt.wantCountdownMS != "" && !strings.Contains(out, tt.wantCountdownMS) {
+				t.Errorf("rendered page does not contain %q", tt.wantCountdownMS)
+			}
+			if tt.wantNotRendered != "" && strings.Contains(out, tt.wantNotRendered) {
+				t.Errorf("rendered page should not contain %q", tt.wantNotRendered)
+			}
+		})
+	}
+}
+
+func TestValidateRandomModeDelegates(t *testing.T) {
+	seed := testSeed()
+	const difficulty = 4
+	recent := time.Now().Add(-2 * time.Second)
+	old := time.Now().Add(-time.Minute)
+
+	tests := []struct {
+		mode      string
+		values    url.Values
+		issuedAt  time.Time
+		badValues url.Values
+	}{
+		{
+			mode:      modeClick,
+			values:    url.Values{"response": {clickToken(seed)}},
+			issuedAt:  old,
+			badValues: url.Values{"response": {"wrong"}},
+		},
+		{
+			mode:      modeGrid,
+			values:    url.Values{"response": {joinInts(staticTargets(seed, difficulty))}},
+			issuedAt:  old,
+			badValues: url.Values{"response": {joinInts(staticTargets(seed, difficulty)[1:])}},
+		},
+		{
+			mode:      modeGridDynamic,
+			values:    url.Values{"response": {joinInts(dynamicTargets(seed, difficulty))}},
+			issuedAt:  old,
+			badValues: url.Values{"response": {joinInts(dynamicTargets(seed, difficulty)[1:])}},
+		},
+		{
+			mode:      modeLongPress,
+			values:    url.Values{"duration": {fmt.Sprintf("%d", longPressDuration(seed, difficulty))}},
+			issuedAt:  old,
+			badValues: url.Values{"duration": {"1"}},
+		},
+		{
+			mode:      modeSlide,
+			values:    url.Values{"trajectory": {encodeTrajectoryTest(t, slidePathSamples(slidePath(seed, difficulty), 900))}},
+			issuedAt:  old,
+			badValues: url.Values{},
+		},
+		{
+			mode:      modeSlideDynamic,
+			values:    url.Values{"trajectory": {encodeTrajectoryTest(t, slidePathSamples(slideDynamicPath(seed, difficulty), 900))}},
+			issuedAt:  recent,
+			badValues: url.Values{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.mode, func(t *testing.T) {
+			rule := testRule(modeRandom, difficulty)
+			rule.Challenge.RandomModes = []string{tt.mode}
+
+			if err := validateWithRule(t, rule, seed, tt.values, tt.issuedAt); err != nil {
+				t.Fatalf("Validate() valid response error = %v", err)
+			}
+			if err := validateWithRule(t, rule, seed, tt.badValues, tt.issuedAt); err == nil {
+				t.Fatal("Validate() accepted a bad response")
+			}
+		})
+	}
+}
+
+func joinInts(values []int) string {
+	parts := make([]string, len(values))
+	for i, v := range values {
+		parts[i] = fmt.Sprintf("%d", v)
+	}
+	return strings.Join(parts, ",")
+}

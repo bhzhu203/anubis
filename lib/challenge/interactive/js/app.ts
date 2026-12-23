@@ -21,6 +21,7 @@ interface InteractiveConfig {
   viewWidth: number;
   viewHeight: number;
   path: SlidePoint[];
+  randomizeOnFailure?: boolean;
   strings: Record<string, string>;
 }
 
@@ -61,6 +62,14 @@ const setStatus = (message: string) => {
   if (statusEl) {
     statusEl.textContent = message;
   }
+};
+
+const reloadForNewChallenge = (delayMs: number) => {
+  window.setTimeout(() => {
+    if (!submitted) {
+      window.location.reload();
+    }
+  }, delayMs);
 };
 
 const createGrid = (): { grid: HTMLDivElement; cells: HTMLButtonElement[] } => {
@@ -153,7 +162,11 @@ const setupGrid = () => {
         locked = true;
         cell.classList.add("wrong");
         setStatus(t("grid_wrong", "Incorrect tile. Try again."));
-        window.setTimeout(reset, 500);
+        if (config.randomizeOnFailure) {
+          reloadForNewChallenge(600);
+        } else {
+          window.setTimeout(reset, 500);
+        }
         return;
       }
 
@@ -562,6 +575,7 @@ const setupSlide = () => {
   let dragging = false;
   let completed = false;
   let timedOut = false;
+  let rerolling = false;
   let startStamp = 0;
   let samples: SlideSample[] = [];
   let statusTimer = 0;
@@ -576,7 +590,7 @@ const setupSlide = () => {
   };
 
   const restoreInstruction = () => {
-    if (!dragging && !completed && !submitted && !timedOut) {
+    if (!dragging && !completed && !submitted && !timedOut && !rerolling) {
       setStatus(instruction());
       wrap.classList.remove("failed");
     }
@@ -587,7 +601,7 @@ const setupSlide = () => {
     delayMs: number,
     markFailed = false,
   ) => {
-    if (timedOut) {
+    if (timedOut || rerolling) {
       return;
     }
     setStatus(message);
@@ -619,14 +633,6 @@ const setupSlide = () => {
     }
   };
 
-  const failDrag = (message: string, delayMs: number) => {
-    if (completed || submitted || timedOut) {
-      return;
-    }
-    stopDrag();
-    flashStatus(message, delayMs, true);
-  };
-
   const stopCountdown = () => {
     if (countdownRaf) {
       cancelAnimationFrame(countdownRaf);
@@ -634,8 +640,25 @@ const setupSlide = () => {
     }
   };
 
+  const failDrag = (message: string, delayMs: number) => {
+    if (completed || submitted || timedOut || rerolling) {
+      return;
+    }
+    stopDrag();
+    if (config.randomizeOnFailure) {
+      rerolling = true;
+      stopCountdown();
+      clearStatusTimer();
+      setStatus(message);
+      wrap.classList.add("failed");
+      reloadForNewChallenge(Math.max(delayMs, 600));
+      return;
+    }
+    flashStatus(message, delayMs, true);
+  };
+
   const failTimeout = () => {
-    if (completed || submitted || timedOut) {
+    if (completed || submitted || timedOut || rerolling) {
       return;
     }
     timedOut = true;
@@ -658,7 +681,7 @@ const setupSlide = () => {
   };
 
   const tickCountdown = (now: number) => {
-    if (completed || submitted || timedOut) {
+    if (completed || submitted || timedOut || rerolling) {
       return;
     }
     const remaining = Math.max(0, countdownDeadline - now);
@@ -685,7 +708,7 @@ const setupSlide = () => {
   };
 
   svg.addEventListener("pointerdown", (event) => {
-    if (submitted || completed || dragging || timedOut) {
+    if (submitted || completed || dragging || timedOut || rerolling) {
       return;
     }
     if (countdownEnabled && performance.now() >= countdownDeadline) {
@@ -733,7 +756,8 @@ const setupSlide = () => {
       !dragging ||
       event.pointerId !== activePointerId ||
       submitted ||
-      timedOut
+      timedOut ||
+      rerolling
     ) {
       return;
     }
@@ -768,7 +792,8 @@ const setupSlide = () => {
       !dragging ||
       event.pointerId !== activePointerId ||
       submitted ||
-      timedOut
+      timedOut ||
+      rerolling
     ) {
       return;
     }
@@ -887,6 +912,7 @@ const setupLongPress = () => {
 
   let pressing = false;
   let completed = false;
+  let failed = false;
   let startTime = 0;
   let rafId = 0;
   let statusTimer = 0;
@@ -915,7 +941,7 @@ const setupLongPress = () => {
       }
       statusTimer = window.setTimeout(() => {
         statusTimer = 0;
-        if (!pressing && !completed) {
+        if (!pressing && !completed && !failed) {
           setStatus(
             t(
               "long_press_instruction",
@@ -954,7 +980,7 @@ const setupLongPress = () => {
   };
 
   const begin = () => {
-    if (submitted || pressing || completed) {
+    if (submitted || pressing || completed || failed) {
       return;
     }
     if (statusTimer) {
@@ -969,10 +995,17 @@ const setupLongPress = () => {
   };
 
   const cancel = () => {
-    if (!pressing || completed) {
+    if (!pressing || completed || failed) {
       return;
     }
+    const reroll = !!config.randomizeOnFailure;
+    if (reroll) {
+      failed = true;
+    }
     resetPress(t("long_press_early", "Keep holding until the circle is full."));
+    if (reroll) {
+      reloadForNewChallenge(700);
+    }
   };
 
   target.addEventListener("pointerdown", (event) => {

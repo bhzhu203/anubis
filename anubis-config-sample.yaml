@@ -1,10 +1,10 @@
-# Anubis 配置样例：PassChallenge 失败状态 / UA-IP 绑定 / 规则级 cookie / JSON 监控 / WASM 挑战算法 / 规则级有效期 / 按域名 mascot 动画 / 交互式挑战
+# Anubis 配置样例：PassChallenge 失败状态 / UA-IP 绑定 / 规则级 cookie / JSON 监控 / WASM 挑战算法 / 规则级有效期 / 按域名 mascot 动画 / 交互式挑战（含随机抽取与倒计时）
 # 各项能力全部可选，缺省值 = 上游原始行为。
 # 启动：anubis --policy-fname anubis-config-sample.yaml
 
 bots:
   # 交互式挑战演示：仅命中 /interactive-demo/... 路径，不影响其它路径。
-  # 六个规则需放在 generic-browser 之前（bot 规则第一条终态命中即返回）。
+  # 七个规则需放在 generic-browser 之前（bot 规则第一条终态命中即返回）。
   - name: demo-interactive-click
     action: CHALLENGE
     path_regex: '^/interactive-demo/click(?:/|$)'
@@ -46,7 +46,27 @@ bots:
     challenge:
       algorithm: slide-dynamic
       difficulty: 3
+      # 规则级倒计时；与默认值相同，这里显式写出以展示配置方式。
       countdown_seconds: 10
+
+  - name: demo-interactive-random
+    action: CHALLENGE
+    path_regex: '^/interactive-demo/random(?:/|$)'
+    challenge:
+      algorithm: random
+      difficulty: 3
+      # 可省略：省略或空列表时默认包含全部六种交互模式。
+      # 这里显式列出全部候选，方便按需删减；列表项不可为空、不可重复。
+      random_modes:
+        - click
+        - grid
+        - grid-dynamic
+        - long-press
+        - slide
+        - slide-dynamic
+      # 可省略：选中 grid-dynamic / slide-dynamic 时，省略则分别使用
+      # 默认 6 秒 / 10 秒；如填写则统一覆盖为这里的秒数（1–60）。
+      # countdown_seconds: 10
 
   - name: generic-browser
     action: CHALLENGE
@@ -452,6 +472,28 @@ errorLog:
 #                    （默认 10 秒，可用 countdown_seconds 覆盖），
 #                    需在倒计时内完成滑轨（超时模糊冻结 2 秒后刷新获取新路径）；
 #                    服务端额外校验轨迹耗时与挑战有效期，路径与 slide 独立派生
+#      random         按 random_modes 配置从固定交互模式中随机抽取一个；
+#                    具体模式由 challenge seed 确定性派生（下发与校验一致），
+#                    每次刷新/重新挑战都会重新抽取，可能抽到相同或不同模式；
+#                    失败后页面自动刷新并重抽（具体见下方“random 失败重抽”）；
+#                    difficulty 按抽中的模式沿用下方 difficulty 语义
+#
+#    random_modes（仅 algorithm: random 使用；可选，默认包含全部六种）：
+#      可填 click、grid、grid-dynamic、long-press、slide、slide-dynamic；
+#      列表项不可为空字符串、不可重复、不可填写 random，否则启动时报配置错误；
+#      省略或填写空列表（random_modes: []）时，默认包含全部六种。
+#      列表顺序决定确定性抽取的索引映射；只配一个模式时等同于固定模式，
+#      但失败后仍会刷新领取新 challenge。
+#
+#    random 失败重抽：
+#      click          无失败路径（点击即提交）
+#      grid           点错方块后自动刷新并重抽
+#      grid-dynamic   点错或倒计时耗尽后刷新（原模式本身即重开），随机模式下重抽
+#      long-press     提前松手/取消按压后自动刷新并重抽
+#      slide          偏离轨道、提前松手或取消后自动刷新并重抽
+#      slide-dynamic  偏离轨道/提前松手会刷新重抽；倒计时耗尽时模糊冻结 2 秒后刷新重抽
+#      刷新后会签发新的 challenge 与新 seed，因此模式、目标或路径都可能变化；
+#      服务端校验时按同一个 seed 和同一份 random_modes 重新选出对应模式。
 #
 #    difficulty 语义：
 #      grid / grid-dynamic  目标数量 = clamp(difficulty, 1, 5)（最多 5 个）
@@ -462,13 +504,17 @@ errorLog:
 #      click                无难度差异
 #
 #    规则级倒计时（可选，仅作用于带倒计时的交互挑战）：
-#      countdown_seconds    取值 1–60 秒；grid-dynamic 默认 6 秒，
-#                           slide-dynamic 默认 10 秒
+#      countdown_seconds    取值 1–60 秒（超出范围启动配置校验失败）；
+#                           grid-dynamic 默认 6 秒，slide-dynamic 默认 10 秒；
+#                           algorithm: random 选中 grid-dynamic / slide-dynamic
+#                           时同样生效，未配置则分别使用各自默认值；
+#                           选中 click / grid / long-press / slide 时该字段无效果
 #
 #    示例（本文件顶部的 demo-interactive-* 规则已按路径启用演示，可直接访问
 #    /interactive-demo/click、/interactive-demo/grid、
 #    /interactive-demo/grid-dynamic、/interactive-demo/long-press、
-#    /interactive-demo/slide、/interactive-demo/slide-dynamic 体验）：
+#    /interactive-demo/slide、/interactive-demo/slide-dynamic、
+#    /interactive-demo/random 体验）：
 #
 #      - name: my-interactive-grid
 #        action: CHALLENGE
@@ -490,5 +536,20 @@ errorLog:
 #        challenge:
 #          algorithm: slide-dynamic
 #          difficulty: 3
+#          countdown_seconds: 10
+#
+#      - name: my-interactive-random
+#        action: CHALLENGE
+#        path_regex: '^/protected(?:/|$)'
+#        challenge:
+#          algorithm: random
+#          difficulty: 3
+#          # 只从这 4 种中抽取；省略则从全部 6 种中抽取。
+#          random_modes:
+#            - click
+#            - grid
+#            - long-press
+#            - slide-dynamic
+#          # 可选：抽取到 slide-dynamic 时使用 10 秒倒计时。
 #          countdown_seconds: 10
 # ---------------------------------------------------------------------------
